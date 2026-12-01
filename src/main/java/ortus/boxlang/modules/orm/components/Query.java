@@ -85,7 +85,8 @@ public class Query extends ortus.boxlang.runtime.components.jdbc.Query {
 		}
 
 		long	start	= System.currentTimeMillis();
-		Object	result	= ORMExecuteQuery.execute( context, hql, HQLDbType.typeParams( params, context ), null, HQLDbType.ormOptions( attributes ) );
+		Object	result	= ORMExecuteQuery.execute( context, hql, HQLDbType.typeParams( params, context ), null, HQLDbType.ormOptions( attributes ),
+		    "query" );
 		long	elapsed	= System.currentTimeMillis() - start;
 
 		if ( attributes.get( Key.result ) != null ) {

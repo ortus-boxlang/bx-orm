@@ -56,7 +56,7 @@ public class QueryExecute extends ortus.boxlang.runtime.bifs.global.jdbc.QueryEx
 		String	hql		= arguments.getAsString( Key.sql ).trim();
 		long	start	= System.currentTimeMillis();
 		Object	result	= ORMExecuteQuery.execute( context, hql, HQLDbType.typeParams( arguments.get( Key.params ), context ), null,
-		    HQLDbType.ormOptions( options ) );
+		    HQLDbType.ormOptions( options ), "queryExecute" );
 		if ( options.get( Key.result ) != null ) {
 			ExpressionInterpreter.setVariable( context, StringCaster.cast( options.get( Key.result ) ),
 			    HQLDbType.resultInfo( hql, result, System.currentTimeMillis() - start ) );

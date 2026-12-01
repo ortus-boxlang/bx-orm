@@ -20,58 +20,19 @@ package ortus.boxlang.modules.orm;
 import static com.google.common.truth.Truth.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import java.math.BigDecimal;
-import java.math.BigInteger;
-
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import ortus.boxlang.compiler.parser.BoxSourceType;
-import ortus.boxlang.modules.orm.hibernate.ParameterCoercer;
+import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
 import tools.BaseORMTest;
 
 /**
- * BLMODULES-307: a string or decimal value for a typed property is converted to the property's type before Hibernate
- * binds it, so a form or URL id ({@code "1"}) works for an integer property.
+ * BLMODULES-307: a string or decimal value for a typed property binds to the property's type, so a form or URL id
+ * ({@code "1"}) works for an integer property. Hibernate 7 converts these values itself; these tests keep it that way.
  */
 @DisplayName( "Parameter and filter values are converted to the mapped type" )
 public class ParameterCoercionTest extends BaseORMTest {
-
-	@DisplayName( "ParameterCoercer converts numbers, booleans and strings" )
-	@Test
-	public void testCoercer() {
-		assertThat( ParameterCoercer.coerce( "1", Integer.class ) ).isEqualTo( 1 );
-		assertThat( ParameterCoercer.coerce( " 1 ", Integer.class ) ).isEqualTo( 1 );
-		assertThat( ParameterCoercer.coerce( "1.0", Integer.class ) ).isEqualTo( 1 );
-		assertThat( ParameterCoercer.coerce( new BigDecimal( "1.0" ), Integer.class ) ).isEqualTo( 1 );
-		assertThat( ParameterCoercer.coerce( 1.0d, Integer.class ) ).isEqualTo( 1 );
-		assertThat( ParameterCoercer.coerce( "12345678901", Long.class ) ).isEqualTo( 12345678901L );
-		assertThat( ParameterCoercer.coerce( 7, Short.class ) ).isEqualTo( ( short ) 7 );
-		assertThat( ParameterCoercer.coerce( "9", BigInteger.class ) ).isEqualTo( BigInteger.valueOf( 9 ) );
-		assertThat( ParameterCoercer.coerce( "2.50", BigDecimal.class ) ).isEqualTo( new BigDecimal( "2.50" ) );
-		assertThat( ParameterCoercer.coerce( "2.5", Double.class ) ).isEqualTo( 2.5d );
-		assertThat( ParameterCoercer.coerce( 3, Float.class ) ).isEqualTo( 3.0f );
-		assertThat( ParameterCoercer.coerce( "yes", Boolean.class ) ).isEqualTo( true );
-		assertThat( ParameterCoercer.coerce( "false", Boolean.class ) ).isEqualTo( false );
-		assertThat( ParameterCoercer.coerce( 0, Boolean.class ) ).isEqualTo( false );
-		assertThat( ParameterCoercer.coerce( 5, String.class ) ).isEqualTo( "5" );
-	}
-
-	@DisplayName( "ParameterCoercer leaves values it cannot convert unchanged" )
-	@Test
-	public void testCoercerPassThrough() {
-		// A fraction is never truncated for an integer type.
-		assertThat( ParameterCoercer.coerce( "1.5", Integer.class ) ).isEqualTo( "1.5" );
-		assertThat( ParameterCoercer.coerce( "abc", Integer.class ) ).isEqualTo( "abc" );
-		assertThat( ParameterCoercer.coerce( "", Integer.class ) ).isEqualTo( "" );
-		// Out of range for an int.
-		assertThat( ParameterCoercer.coerce( "12345678901", Integer.class ) ).isEqualTo( "12345678901" );
-		assertThat( ParameterCoercer.coerce( "maybe", Boolean.class ) ).isEqualTo( "maybe" );
-		assertThat( ParameterCoercer.coerce( null, Integer.class ) ).isNull();
-		Object unknown = new Object();
-		assertThat( ParameterCoercer.coerce( unknown, java.util.Date.class ) ).isSameInstanceAs( unknown );
-		assertThat( ParameterCoercer.coerce( "1", ( Class<?> ) null ) ).isEqualTo( "1" );
-	}
 
 	@DisplayName( "entityLoad converts a string id in a filter" )
 	@Test
@@ -114,11 +75,13 @@ public class ParameterCoercionTest extends BaseORMTest {
 		assertThat( variables.getAsArray( result ).get( 0 ) ).isEqualTo( "Ford Motor Company" );
 	}
 
-	@DisplayName( "a value that cannot be converted still fails in Hibernate" )
+	@DisplayName( "a value that cannot be converted fails with an orm.query.parameter error" )
 	@Test
 	public void testUnconvertibleValue() {
-		assertThrows( Throwable.class, () -> instance.executeSource( """
-		                                                             result = ormExecuteQuery( "FROM Manufacturer WHERE id = :id", { id : "abc" } );
-		                                                             """, context ) );
+		BoxRuntimeException e = assertThrows( BoxRuntimeException.class,
+		    () -> instance.executeSource( """
+		                                  result = ormExecuteQuery( "FROM Manufacturer WHERE id = :id", { id : "abc" } );
+		                                  """, context ) );
+		assertThat( e.getType() ).isEqualTo( "orm.query.parameter" );
 	}
 }

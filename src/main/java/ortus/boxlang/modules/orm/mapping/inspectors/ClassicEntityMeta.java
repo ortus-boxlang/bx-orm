@@ -21,7 +21,6 @@ import java.util.LinkedHashSet;
 import java.util.stream.Collectors;
 
 import ortus.boxlang.modules.orm.config.ORMKeys;
-import ortus.boxlang.runtime.dynamic.casters.BooleanCaster;
 import ortus.boxlang.runtime.dynamic.casters.IntegerCaster;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.types.IStruct;
@@ -31,7 +30,7 @@ import ortus.boxlang.runtime.types.Struct;
  * A "Class", aka traditional, implementation of the entity metadata configuration.
  *
  * i.e. handles translating traditional CFML component annotations like `persistent="true"` into the IPropertyMeta interface for consistent reference
- * by the HibernateXMLWriter.
+ * by the MappingXMLWriter.
  *
  * @since 1.0.0
  */
@@ -56,8 +55,11 @@ public class ClassicEntityMeta extends AbstractEntityMeta {
 		if ( this.annotations.containsKey( ORMKeys.catalog ) ) {
 			this.catalogName = this.annotations.getAsString( ORMKeys.catalog );
 		}
-		this.isImmutable = this.annotations.containsKey( ORMKeys.readOnly )
-		    && BooleanCaster.cast( this.annotations.getOrDefault( ORMKeys.readOnly, "false" ), false );
+
+		if ( this.annotations.containsKey( ORMKeys.where ) && !this.annotations.getAsString( ORMKeys.where ).isBlank() ) {
+			this.where = this.annotations.getAsString( ORMKeys.where ).trim();
+		}
+		this.isImmutable = AnnotationFlags.isTrue( this.annotations, ORMKeys.readOnly, false );
 
 		if ( this.annotations.containsKey( ORMKeys.discriminatorColumn ) || this.annotations.containsKey( ORMKeys.discriminatorValue ) ) {
 			this.discriminator = new Struct();
@@ -81,9 +83,7 @@ public class ClassicEntityMeta extends AbstractEntityMeta {
 		    .map( IStruct.class::cast )
 		    .filter( ( IStruct prop ) -> {
 											    var annotations = prop.getAsStruct( Key.annotations );
-											    return BooleanCaster.cast(
-											        annotations.getOrDefault( ORMKeys.persistent, true )
-											    );
+											    return AnnotationFlags.isTrue( annotations, ORMKeys.persistent, true );
 										    } )
 		    .map( prop -> new ClassicPropertyMeta( this.getEntityName(), prop, this ) )
 		    .collect( Collectors.toCollection( LinkedHashSet::new ) );
@@ -114,6 +114,8 @@ public class ClassicEntityMeta extends AbstractEntityMeta {
 		    IPropertyMeta prop ) -> prop.getFieldType() == IPropertyMeta.FIELDTYPE.VERSION || prop.getFieldType() == IPropertyMeta.FIELDTYPE.TIMESTAMP )
 		    .findFirst().orElse( null );
 
+		// Associations include entity associations (to-one/to-many) AND value/element collections (fieldtype="collection"),
+		// which the mapping writer emits as JPA <element-collection>. Without this a value collection was silently dropped.
 		this.associations		= this.localPersistentProperties.stream().filter( (
 		    IPropertyMeta prop ) -> prop.isAssociationType() || prop.getFieldType() == IPropertyMeta.FIELDTYPE.COLLECTION )
 		    .collect( Collectors.toCollection( LinkedHashSet::new ) );
