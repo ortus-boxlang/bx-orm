@@ -313,12 +313,21 @@ public class BoxClassInstantiator implements EntityInstantiator {
 				    } else {
 					    return ( ( List<Object> ) collection ).size() > 0;
 				    }
+			    } else if ( collection instanceof IStruct struct ) {
+				    // Struct-typed collection of an unmanaged entity: a BoxLang Struct, whose keys are case-insensitive.
+				    return itemToCheck != null ? struct.containsKey( itemToCheck ) : struct.size() > 0;
 			    } else {
-				    if ( itemToCheck != null ) {
-					    return scope.getAsStruct( collectionKey ).containsKey( itemToCheck );
-				    } else {
-					    return scope.getAsStruct( collectionKey ).size() > 0;
+				    // Managed struct-typed collection: Hibernate's map (a PersistentMap, or a FacadeMapView over it), keyed by the
+				    // mapped key values. Match the key as BoxLang would, ignoring case.
+				    java.util.Map<Object, Object> map = ( java.util.Map<Object, Object> ) collection;
+				    if ( itemToCheck == null ) {
+					    return !map.isEmpty();
 				    }
+				    if ( map.containsKey( itemToCheck ) ) {
+					    return true;
+				    }
+				    String wanted = StringCaster.cast( itemToCheck );
+				    return map.keySet().stream().anyMatch( key -> key != null && key.toString().equalsIgnoreCase( wanted ) );
 			    }
 		    },
 		    new Argument[] {
