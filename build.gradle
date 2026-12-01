@@ -67,7 +67,7 @@ dependencies {
 	testImplementation "com.google.truth:truth:1.+"
 	// SQLite JDBC driver, used to test ORM boot against a SQLite datasource
 	// https://mvnrepository.com/artifact/org.xerial/sqlite-jdbc
-	testImplementation "org.xerial:sqlite-jdbc:3.53.4.0"
+	testImplementation "org.xerial:sqlite-jdbc:3.54.1.0"
 	// PostgreSQL JDBC driver, used to test ORM boot and identity generation against a PostgreSQL datasource
 	// https://mvnrepository.com/artifact/org.postgresql/postgresql
 	testImplementation "org.postgresql:postgresql:42.7.14"
