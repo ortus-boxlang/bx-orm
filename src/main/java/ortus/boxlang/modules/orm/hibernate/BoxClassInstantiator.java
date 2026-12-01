@@ -154,8 +154,11 @@ public class BoxClassInstantiator implements EntityInstantiator {
 	    String entityName ) {
 		String			collectionType	= association.getAsString( ORMKeys.collectionType );
 		boolean			isToMany		= associationType != null && associationType.endsWith( "to-many" );
+		// A value collection (fieldtype="collection") holds element values instead of entities, but hasX( value ) still
+		// searches it like a to-many.
+		boolean			isCollection	= isToMany || "collection".equalsIgnoreCase( associationType );
 		// hasX(), used on all associations
-		DynamicFunction	hasUDF			= isToMany ? getToManyHasMethod( collectionType, association )
+		DynamicFunction	hasUDF			= isCollection ? getToManyHasMethod( collectionType, association )
 		    : getSimpleHasMethod( collectionType, association );
 		installMethod( theEntity, hasUDF, propertyName, entityName );
 
@@ -474,7 +477,8 @@ public class BoxClassInstantiator implements EntityInstantiator {
 		    methodName,
 		    ( context, function ) -> {
 			    boolean		isArrayCollection	= "bag".equals( collectionType );
-			    IClassRunnable itemToRemove		= ( IClassRunnable ) context.getArgumentsScope().get( collectionKey );
+			    // An entity on a to-many association, or the element value (string, number...) on a fieldtype="collection".
+			    Object		itemToRemove		= context.getArgumentsScope().get( collectionKey );
 			    VariablesScope variablesScope	= context.getThisClass().getVariablesScope();
 
 			    // return early if the collection doesn't exist - possibly throw an error for compat?

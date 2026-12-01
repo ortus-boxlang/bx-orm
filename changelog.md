@@ -110,6 +110,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [BLMODULES-318](https://ortussolutions.atlassian.net/browse/BLMODULES-318) Inside `transaction{}`, `queryExecute()`, `bx:query` and qb did not see ORM writes made earlier in the transaction: `entitySave()` followed by a SQL select or update found 0 rows, with `autoManageSession` on or off, because only ORM queries flushed the session first. The ORM now flushes the open session of the transaction's datasource before every query on it (BoxLang's `preQueryExecute`). The flush is not a commit: a rollback still discards the writes. A query outside a transaction, on another datasource, or run from an entity event during a flush does not flush, and no session is opened for it. A query after a nested `transaction{}` block now sees the block's writes too.
 - [BLMODULES-319](https://ortussolutions.atlassian.net/browse/BLMODULES-319) A criteria query with a condition on a collection (`entityCriteria( "User" ).isEq( "roles.id", 1 )`, or cborm's `newCriteria()`) failed on PostgreSQL when the entity had a `json` column (`could not identify an equality operator for type json`), and when it was sorted by a joined property (`for SELECT DISTINCT, ORDER BY expressions must appear in select list`). It used `select distinct` over every column of the entity; the same failed for SQL Server `text` and Oracle `CLOB` columns. Such queries now match the entity's id in a subquery, so the database never compares the other columns, and `maxResults()`, `firstResult()` and `paginate()` still count entities. Paged queries got faster too (about 1.5 to 2 times on MariaDB with 20,000 rows). `asStruct( includes )` no longer returns one row per matching collection element. Sorting by a property of a collection (`order( "roles.name" )`) is now an `orm.argument` error, since an entity has many values for it.
 - [BLMODULES-320](https://ortussolutions.atlassian.net/browse/BLMODULES-320) A `transaction{}` in a request or thread where the ORM is not enabled, for example a thread started with `runThreadInContext()` that does not copy `ormEnabled` (as cbq's queue workers do), failed with `orm.notEnabled` just because bx-orm was installed. The transaction events now act only on the ORM context and the Hibernate sessions that ORM work in that request or thread has already opened. A transaction that runs only native queries no longer opens a Hibernate session for every ORM datasource.
+- On a `fieldtype="collection"` property, `removeX( value )` no longer fails with a `ClassCastException`, and `hasX( value )` returns `false` for a value that is not in the collection (it returned `true` whenever the collection was not empty).
 - A `preInsert` or `preDelete` handler that vetoes the operation no longer fires `postInsert` / `postDelete` and `postCommit` for it. Hibernate calls its post-event listeners even after a veto, so a vetoed delete announced a committed `delete` for a row that was never removed.
 - An entity reached through no mapping (a relative `entityPaths` folder in a CLI script, `boxlang app.bxs`, or in `module:orm generate`) is named after its file again. BoxLang named its class after the whole folder path, so the entity was called `tmpappmodelsUser` instead of `User` and loads by name failed; the boot cache recorded the same wrong name.
 - In `off` and `auto` mode, switch annotations written without a value (`@persistent`, `@unique`, ...) now read `true` in the entity class's metadata (`getClassMetadata()`), as they already did after a `trust` boot, so code that reads the metadata as booleans works.
@@ -167,6 +168,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An association parameter given as an id (`ormExecuteQuery()`, `entityLoad()`) no longer fails with "cannot be used as ...Facade" when the session already holds a lazy proxy for that row.
 - A failed flush at the end of a request still closes the request's ORM sessions.
 - The `uniquekey` and `index` property annotations create their unique constraints and indexes again (lost in the move to `mapping.xml`). Properties sharing a name form one multi-column constraint or index; both accept a comma-separated list, and both work on `many-to-one` foreign keys.
+- [BL-2739](https://ortussolutions.atlassian.net/browse/BL-2739) - `generator="identity"` no longer fails on PostgreSQL when `dialect` is set explicitly and the table name is on the reserved-word list (`comment`, `collection`, `release`, `synonym`, `user`, ...). Hibernate read the new key back with `select currval('"comment"_id_seq')`, which PostgreSQL rejects with `invalid name syntax`. An explicit PostgreSQL dialect now tells Hibernate the driver returns generated keys, as auto-detection already did. Set `hibernate.jdbc.use_get_generated_keys` in `hibernateProperties` to override it.
+
+## [1.7.3] - 2026-11-04
+
+### 🐛 Fixed
+
+- [BLMODULES-306](https://ortussolutions.atlassian.net/browse/BLMODULES-306) `<cfquery dbtype="hql">` / `<bx:query dbtype="hql">` and `queryExecute( hql, params, { dbtype : "hql" } )` run HQL and return the same array as `ormExecuteQuery()`. Before, `dbtype` was ignored and the HQL ran as SQL, returning a query. `<cfqueryparam>` binds positional parameters (cast to its `cfsqltype`), and `ormoptions`, `maxrows`, `timeout`, `datasource` and `result` apply.
+- [BLMODULES-307](https://ortussolutions.atlassian.net/browse/BLMODULES-307) A string or decimal value for a typed property no longer fails with `String cannot be cast to Integer`. `entityLoad()` filters and HQL parameters (`ormExecuteQuery()`, `dbtype="hql"` queries, untyped `<cfqueryparam>`, list parameters) convert the value to the property's type, so a form or URL id such as `"1"` works. Integer types only take whole numbers, and a value that cannot be converted is passed to Hibernate unchanged.
+
+## [1.7.2] - 2026-10-20
+
+### ⭐ Added
+
+- [BL-2751](https://ortussolutions.atlassian.net/browse/BL-2751) - `fieldtype="collection"` (Adobe CF ORM "collection mapping") is now supported: a `type="array"` property becomes a Hibernate `<bag>` and a `type="struct"` property a `<map>` of simple values stored in their own table (`table`, `fkcolumn`, `elementcolumn`, `elementtype`, plus `structkeycolumn`/`structkeytype` for maps, `orderby`, `lazy`, `batchsize`). Previously the property was dropped from the mapping with only a warning in `orm.log`: the getter returned `null` and values set on it were never flushed. A collection without `elementcolumn` or `fkcolumn` now fails at mapping time instead of being ignored. The generated `hasX( value )`, `addX( value )` and `removeX( value )` helpers accept the scalar values of such a collection, and `fieldtype` is matched case-insensitively. Writing a BoxLang struct to a map collection (`type="struct"`, on a to-many association as well) no longer fails with a `ClassCastException` on the struct's `Key`s: the property getter hands Hibernate a map keyed by the original key values.
+- ORM observability events for tools that want to watch ORM activity without reflecting into Hibernate. `onORMQuery` is announced after each JDBC statement with `sql`, `kind`, `elapsedNanos`, `rows`, `datasource`, `appName`, `hql`, `entityName`, `error` and, optionally, `params`. `onORMFlush` reports insert, update and delete counts per flush, and `onORMException` reports failures. Nothing is wrapped or built when there are no listeners. See `docs/observability-events.md`.
+- `announceQueryParams` ORM setting (default `false`) to include bound parameter values in `onORMQuery`.
+- `generateStatistics` ORM setting (default `false`), plus `ORMService.getStatistics( appName )` and `ORMService.setStatisticsEnabled( appName, enabled )` for a plain-struct view of Hibernate statistics.
+
+### ⚡ Changed
+
+- `ORMPreConfigLoad` and `ORMPostConfigLoad` are now registered as interception points.
+
+### 🐛 Fixed
+
 - [BL-2739](https://ortussolutions.atlassian.net/browse/BL-2739) - `generator="identity"` no longer fails on PostgreSQL when `dialect` is set explicitly and the table name is on the reserved-word list (`comment`, `collection`, `release`, `synonym`, `user`, ...). Hibernate read the new key back with `select currval('"comment"_id_seq')`, which PostgreSQL rejects with `invalid name syntax`. An explicit PostgreSQL dialect now tells Hibernate the driver returns generated keys, as auto-detection already did. Set `hibernate.jdbc.use_get_generated_keys` in `hibernateProperties` to override it.
 
 ## [1.7.1] - 2026-10-07
@@ -493,7 +518,9 @@ No significant changes.
 
 - First iteration of this module
 
-[unreleased]: https://github.com/ortus-boxlang/bx-orm/compare/v1.7.1...HEAD
+[unreleased]: https://github.com/ortus-boxlang/bx-orm/compare/v1.7.3...HEAD
+[1.7.3]: https://github.com/ortus-boxlang/bx-orm/compare/v1.7.2...v1.7.3
+[1.7.2]: https://github.com/ortus-boxlang/bx-orm/compare/v1.7.1...v1.7.2
 [1.7.1]: https://github.com/ortus-boxlang/bx-orm/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/ortus-boxlang/bx-orm/compare/v1.6.7...v1.7.0
 [1.6.7]: https://github.com/ortus-boxlang/bx-orm/compare/v1.6.6...v1.6.7
