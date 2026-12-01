@@ -17,18 +17,14 @@
  */
 package ortus.boxlang.modules.orm.hibernate;
 
-import java.io.Serializable;
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 import org.hibernate.EntityNameResolver;
-import org.hibernate.collection.internal.PersistentBag;
+import org.hibernate.collection.spi.PersistentBag;
 import org.hibernate.mapping.PersistentClass;
-import org.hibernate.tuple.Instantiator;
-import org.hibernate.tuple.entity.EntityMetamodel;
+import org.hibernate.metamodel.spi.EntityInstantiator;
 
 import ortus.boxlang.modules.orm.ORMApp;
 import ortus.boxlang.modules.orm.ORMContext;
@@ -47,6 +43,7 @@ import ortus.boxlang.runtime.runnables.IClassRunnable;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.scopes.VariablesScope;
 import ortus.boxlang.runtime.types.Argument;
+import ortus.boxlang.modules.orm.hibernate.facade.FacadeCollectionView;
 import ortus.boxlang.runtime.types.Array;
 import ortus.boxlang.runtime.types.DynamicFunction;
 import ortus.boxlang.runtime.types.IStruct;
@@ -62,7 +59,7 @@ import ortus.boxlang.runtime.validation.Validator;
  *
  * @since 1.0.0
  */
-public class BoxClassInstantiator implements Instantiator {
+public class BoxClassInstantiator implements EntityInstantiator {
 
 	/**
 	 * Runtime
@@ -74,10 +71,8 @@ public class BoxClassInstantiator implements Instantiator {
 	 */
 	protected BoxLangLogger				logger;
 
-	private EntityMetamodel				entityMetamodel;
-	@SuppressWarnings( "unused" ) // This throws a warning but the declaratio is needed for compilation
-	private PersistentClass				mappingInfo;
 	private String						entityName;
+	private EntityRecord				entityRecord;
 	private List<String>				subclassClassNames	= new ArrayList<>();
 	private EntityNameResolver			entityNameResolver	= new BoxEntityNameResolver();
 
@@ -92,20 +87,16 @@ public class BoxClassInstantiator implements Instantiator {
 	/**
 	 * Constructor
 	 *
-	 * @param entityMetamodel The entity metamodel
-	 * @param mappingInfo
+	 * @param mappingInfo  The Hibernate boot-time descriptor of the entity
+	 * @param entityRecord The BoxLang entity record (class location and metadata) for the entity
 	 */
-	public BoxClassInstantiator( EntityMetamodel entityMetamodel, PersistentClass mappingInfo ) {
-		this.logger				= runtime.getLoggingService().getLogger( "orm" );
-		this.entityMetamodel	= entityMetamodel;
-		this.mappingInfo		= mappingInfo;
-		this.entityName			= mappingInfo.getEntityName();
+	public BoxClassInstantiator( PersistentClass mappingInfo, EntityRecord entityRecord ) {
+		this.logger			= runtime.getLoggingService().getLogger( "orm" );
+		this.entityName		= mappingInfo.getEntityName();
+		this.entityRecord	= entityRecord;
 
 		if ( mappingInfo.hasSubclasses() ) {
-			@SuppressWarnings( "unchecked" )
-			Iterator<PersistentClass> itr = mappingInfo.getSubclassClosureIterator();
-			while ( itr.hasNext() ) {
-				final PersistentClass subclassInfo = itr.next();
+			for ( PersistentClass subclassInfo : mappingInfo.getSubclassClosure() ) {
 				subclassClassNames.add( subclassInfo.getEntityName() );
 			}
 		}
@@ -122,44 +113,9 @@ public class BoxClassInstantiator implements Instantiator {
 
 		entityRecord.getEntityMeta().getAssociations().stream()
 		    .forEach( prop -> {
-			    IStruct		association		= prop.getAssociation();
-			    String		collectionType	= association.getAsString( ORMKeys.collectionType );
-			    // hasX(), used on all associations
-			    DynamicFunction hasUDF		= null;
-			    String		associationType	= association.getAsString( Key.type );
-			    if ( hasCollectionSemantics( associationType ) ) {
-				    hasUDF = getToManyHasMethod( collectionType, association );
-			    } else {
-				    hasUDF = getSimpleHasMethod( collectionType, association );
-			    }
-			    if ( !theEntity.getThisScope().containsKey( hasUDF.getName() ) ) {
-				    logger.trace( "Adding '{}' method for property '{}' on entity '{}", hasUDF.getName().getName(),
-				        prop.getName(), entityRecord.getEntityName() );
-				    theEntity.getThisScope().put( hasUDF.getName(), hasUDF );
-				    theEntity.getVariablesScope().put( hasUDF.getName(), hasUDF );
-			    }
-
-			    // @TODO: I'm not sure this conditional is correct at all... but without more & better testing, I don't want to change it.
-			    boolean isCollectionType = association.containsKey( ORMKeys.collectionType );
-			    if ( isCollectionType ) {
-				    // addX(), used on to-many associations
-				    DynamicFunction addUDF = getAddMethod( collectionType, association );
-				    if ( !theEntity.getThisScope().containsKey( addUDF.getName() ) ) {
-					    logger.trace( "Adding '{}' method for property '{}' on entity '{}", addUDF.getName().getName(), prop.getName(),
-					        entityRecord.getEntityName() );
-					    theEntity.getThisScope().put( addUDF.getName(), addUDF );
-					    theEntity.getVariablesScope().put( addUDF.getName(), addUDF );
-				    }
-
-				    // removeX(), used on to-many associations
-				    DynamicFunction removeUDF = getRemoveMethod( collectionType, association );
-				    if ( !theEntity.getThisScope().containsKey( removeUDF.getName() ) ) {
-					    logger.trace( "Adding '{}' method for property '{}' on entity '{}", removeUDF.getName().getName(),
-					        prop.getName(), entityRecord.getEntityName() );
-					    theEntity.getThisScope().put( removeUDF.getName(), removeUDF );
-					    theEntity.getVariablesScope().put( removeUDF.getName(), removeUDF );
-				    }
-			    }
+			    IStruct association = prop.getAssociation();
+			    installAssociationMethods( theEntity, association, association.getAsString( Key.type ), prop.getName(),
+			        entityRecord.getEntityName() );
 		    } );
 
 		if ( entityRecord.getEntityMeta().isSubclass() ) {
@@ -168,45 +124,10 @@ public class BoxClassInstantiator implements Instantiator {
 			    .map( StructCaster::cast )
 			    .filter( prop -> prop.getAsStruct( Key.annotations ).get( ORMKeys.fkcolumn ) != null )
 			    .forEach( prop -> {
-				    DynamicFunction hasUDF		= null;
-				    IPropertyMeta tempMeta		= new ClassicPropertyMeta( entityRecord.getEntityName(), prop, entityRecord.getEntityMeta() );
-				    IStruct		association		= tempMeta.getAssociation();
-				    String		collectionType	= association.getAsString( ORMKeys.collectionType );
-				    // the parsed association carries the normalized type; the raw annotation may be mixed case
-				    String		associationType	= association.getAsString( Key.type );
-				    if ( hasCollectionSemantics( associationType ) ) {
-					    hasUDF = getToManyHasMethod( collectionType, association );
-				    } else {
-					    hasUDF = getSimpleHasMethod( collectionType, association );
-				    }
-				    if ( !theEntity.getThisScope().containsKey( hasUDF.getName() ) ) {
-					    logger.trace( "Adding '{}' method for property '{}' on entity '{}", hasUDF.getName().getName(),
-					        prop.getAsString( Key._name ), entityRecord.getEntityName() );
-					    theEntity.getThisScope().put( hasUDF.getName(), hasUDF );
-					    theEntity.getVariablesScope().put( hasUDF.getName(), hasUDF );
-				    }
-
-				    // @TODO: I'm not sure this conditional is correct at all... but without more & better testing, I don't want to change it.
-				    boolean isCollectionType = association.containsKey( ORMKeys.collectionType );
-				    if ( isCollectionType ) {
-					    // addX(), used on to-many associations
-					    DynamicFunction addUDF = getAddMethod( collectionType, association );
-					    if ( !theEntity.getThisScope().containsKey( addUDF.getName() ) ) {
-						    logger.trace( "Adding '{}' method for property '{}' on entity '{}", addUDF.getName().getName(), prop.getAsString( Key._name ),
-						        entityRecord.getEntityName() );
-						    theEntity.getThisScope().put( addUDF.getName(), addUDF );
-						    theEntity.getVariablesScope().put( addUDF.getName(), addUDF );
-					    }
-
-					    // removeX(), used on to-many associations
-					    DynamicFunction removeUDF = getRemoveMethod( collectionType, association );
-					    if ( !theEntity.getThisScope().containsKey( removeUDF.getName() ) ) {
-						    logger.trace( "Adding '{}' method for property '{}' on entity '{}", removeUDF.getName().getName(),
-						        prop.getAsString( Key._name ), entityRecord.getEntityName() );
-						    theEntity.getThisScope().put( removeUDF.getName(), removeUDF );
-						    theEntity.getVariablesScope().put( removeUDF.getName(), removeUDF );
-					    }
-				    }
+				    IStruct		annotations	= prop.getAsStruct( Key.annotations );
+				    IPropertyMeta tempMeta	= new ClassicPropertyMeta( entityRecord.getEntityName(), prop, entityRecord.getEntityMeta() );
+				    installAssociationMethods( theEntity, tempMeta.getAssociation(), annotations.getAsString( ORMKeys.fieldtype ),
+				        prop.getAsString( Key._name ), entityRecord.getEntityName() );
 			    } );
 		}
 
@@ -215,6 +136,62 @@ public class BoxClassInstantiator implements Instantiator {
 		}
 
 		return theEntity;
+	}
+
+	/**
+	 * Add the relationship methods of one association to an entity instance: {@code hasX()} on every association, plus
+	 * {@code addX()}, {@code removeX()} and the snapshot {@code getX()} on a collection. They are named after the
+	 * {@code singularName} when there is one ({@code addPost()}), else after the property ({@code addPosts()}), as in
+	 * Adobe ColdFusion and Lucee. A method the entity already has is never replaced.
+	 *
+	 * @param theEntity       The entity instance.
+	 * @param association     The association metadata.
+	 * @param associationType The association type, like {@code one-to-many}.
+	 * @param propertyName    The property name, for logging.
+	 * @param entityName      The entity name, for logging.
+	 */
+	private void installAssociationMethods( IClassRunnable theEntity, IStruct association, String associationType, String propertyName,
+	    String entityName ) {
+		String			collectionType	= association.getAsString( ORMKeys.collectionType );
+		boolean			isToMany		= associationType != null && associationType.endsWith( "to-many" );
+		// A value collection (fieldtype="collection") holds element values instead of entities, but hasX( value ) still
+		// searches it like a to-many.
+		boolean			isCollection	= isToMany || "collection".equalsIgnoreCase( associationType );
+		// hasX(), used on all associations
+		DynamicFunction	hasUDF			= isCollection ? getToManyHasMethod( collectionType, association )
+		    : getSimpleHasMethod( collectionType, association );
+		installMethod( theEntity, hasUDF, propertyName, entityName );
+
+		// @TODO: I'm not sure this conditional is correct at all... but without more & better testing, I don't want to change it.
+		if ( association.containsKey( ORMKeys.collectionType ) ) {
+			// addX() and removeX(), used on to-many associations
+			installMethod( theEntity, getAddMethod( collectionType, association ), propertyName, entityName );
+			installMethod( theEntity, getRemoveMethod( collectionType, association ), propertyName, entityName );
+
+			// getX() override for a managed to-many: reads from a snapshot (so getX().each( e => removeX(e) ) is safe)
+			// while writes through the returned array persist. Replaces only BoxLang's generated accessor - a getter the
+			// developer wrote is left alone (see installToManyGetter).
+			if ( isToMany ) {
+				installToManyGetter( theEntity, getToManyGetMethod( association ) );
+			}
+		}
+	}
+
+	/**
+	 * Add a generated method to an entity instance, unless the entity already has a method with that name.
+	 *
+	 * @param theEntity    The entity instance.
+	 * @param udf          The method.
+	 * @param propertyName The property name, for logging.
+	 * @param entityName   The entity name, for logging.
+	 */
+	private void installMethod( IClassRunnable theEntity, DynamicFunction udf, String propertyName, String entityName ) {
+		if ( theEntity.getThisScope().containsKey( udf.getName() ) ) {
+			return;
+		}
+		logger.trace( "Adding '{}' method for property '{}' on entity '{}", udf.getName().getName(), propertyName, entityName );
+		theEntity.getThisScope().put( udf.getName(), udf );
+		theEntity.getVariablesScope().put( udf.getName(), udf );
 	}
 
 	/**
@@ -233,33 +210,24 @@ public class BoxClassInstantiator implements Instantiator {
 		return Key.of( operationPrefix + methodName.substring( 0, 1 ).toUpperCase() + methodName.substring( 1 ) );
 	}
 
-	/**
-	 * Whether the association holds a bag or map of items and therefore gets the collection-aware `hasX( item )` helper:
-	 * to-many associations and simple-value collections (`fieldtype="collection"`).
-	 *
-	 * @param associationType The normalized association type (the `type` key of the parsed association meta)
-	 *
-	 * @return true for to-many associations and simple-value collections
-	 */
-	private static boolean hasCollectionSemantics( String associationType ) {
-		return associationType != null && ( associationType.endsWith( "to-many" ) || associationType.equals( "collection" ) );
-	}
-
-	@Override
-	public Object instantiate( Serializable id ) {
-		IBoxContext	context	= RequestBoxContext.getCurrent();
-		ORMApp		ormApp	= ORMContext.getForContext( context ).getORMApp();
-		if ( ormApp == null ) {
-			throw new BoxRuntimeException( "ORM application is not initialized." );
-		}
-		EntityRecord entityRecord = ormApp.lookupEntity( this.entityName, true );
-		// TODO: Because we have an id we should be returning a loded entity. Any attempt to do so, however, creates stack overflows.
-		return instantiate( null, entityRecord, null );
-	}
-
 	@Override
 	public Object instantiate() {
-		return instantiate( null );
+		return instantiate( RequestBoxContext.getCurrent(), this.entityRecord, null );
+	}
+
+	/**
+	 * Strict class check used by Hibernate to pick the concrete persister in an inheritance hierarchy: true only when
+	 * the object's entity name is exactly this instantiator's entity (subclasses do not match).
+	 */
+	@Override
+	public boolean isSameClass( Object object ) {
+		if ( object instanceof IClassRunnable theClass ) {
+			// Accept either the Hibernate entity-name (the facade FQN this.entityName carries in the modern mapping) or the
+			// BoxLang short name, since the resolver may report either for a raw IClassRunnable.
+			String objectEntityName = entityNameResolver.resolveEntityName( theClass );
+			return this.entityName.equals( objectEntityName ) || entityRecord.getEntityName().equals( objectEntityName );
+		}
+		return false;
 	}
 
 	@Override
@@ -268,7 +236,9 @@ public class BoxClassInstantiator implements Instantiator {
 			logger.trace( "Checking to see if {} is an instance of {}", theClass.getClass().getName(), this.entityName );
 			String objectEntityName = entityNameResolver.resolveEntityName( theClass );
 			logger.trace( "Looking at annotations, found entity name {}", objectEntityName );
+			// Match on the Hibernate entity-name (facade FQN), the BoxLang short name, or any subclass entity name.
 			return this.entityName.equals( objectEntityName )
+			    || entityRecord.getEntityName().equals( objectEntityName )
 			    || subclassClassNames.contains( objectEntityName );
 		}
 		return false;
@@ -329,7 +299,7 @@ public class BoxClassInstantiator implements Instantiator {
 				    return false;
 			    }
 
-			    if ( collectionType == "bag" ) {
+			    if ( "bag".equals( collectionType ) ) {
 				    if ( collection instanceof PersistentBag bagCollection ) {
 					    if ( itemToCheck != null ) {
 						    return bagCollection.stream().filter( item -> item.equals( itemToCheck ) ).findFirst().isPresent();
@@ -337,20 +307,27 @@ public class BoxClassInstantiator implements Instantiator {
 						    return bagCollection.size() > 0;
 					    }
 				    }
+				    // The scope collection is a plain Array (unmanaged entity) or a FacadeCollectionView (managed); both are List<Object>.
 				    if ( itemToCheck != null ) {
-					    return ( ( Array ) collection ).stream().filter( item -> item.equals( itemToCheck ) ).findFirst().isPresent();
+					    return ( ( List<Object> ) collection ).stream().filter( item -> item.equals( itemToCheck ) ).findFirst().isPresent();
 				    } else {
-					    return ( ( Array ) collection ).size() > 0;
+					    return ( ( List<Object> ) collection ).size() > 0;
 				    }
+			    } else if ( collection instanceof IStruct struct ) {
+				    // Struct-typed collection of an unmanaged entity: a BoxLang Struct, whose keys are case-insensitive.
+				    return itemToCheck != null ? struct.containsKey( itemToCheck ) : struct.size() > 0;
 			    } else {
-				    // a BoxLang struct until Hibernate wraps it, a PersistentMap (String keys) once loaded or flushed
-				    Map<?, ?> mapCollection = ( Map<?, ?> ) collection;
-				    if ( itemToCheck != null ) {
-					    Object lookupKey = collection instanceof IStruct ? Key.of( StringCaster.cast( itemToCheck ) ) : itemToCheck;
-					    return mapCollection.containsKey( lookupKey );
-				    } else {
-					    return mapCollection.size() > 0;
+				    // Managed struct-typed collection: Hibernate's map (a PersistentMap, or a FacadeMapView over it), keyed by the
+				    // mapped key values. Match the key as BoxLang would, ignoring case.
+				    java.util.Map<Object, Object> map = ( java.util.Map<Object, Object> ) collection;
+				    if ( itemToCheck == null ) {
+					    return !map.isEmpty();
 				    }
+				    if ( map.containsKey( itemToCheck ) ) {
+					    return true;
+				    }
+				    String wanted = StringCaster.cast( itemToCheck );
+				    return map.keySet().stream().anyMatch( key -> key != null && key.toString().equalsIgnoreCase( wanted ) );
 			    }
 		    },
 		    new Argument[] {
@@ -370,6 +347,60 @@ public class BoxClassInstantiator implements Instantiator {
 	}
 
 	/**
+	 * Install the to-many getter on an entity instance, unless the developer wrote their own. The ORM getter replaces only
+	 * BoxLang's auto-generated accessor ({@code accessors="true"}); a hand-written {@code getX()} in the entity source is
+	 * the developer's code and is never overridden.
+	 *
+	 * @param theEntity The entity instance.
+	 * @param getUDF    The ORM to-many getter.
+	 */
+	private static void installToManyGetter( IClassRunnable theEntity, DynamicFunction getUDF ) {
+		Object existing = theEntity.getThisScope().get( getUDF.getName() );
+		if ( existing != null && ! ( existing instanceof ortus.boxlang.runtime.runnables.accessors.GeneratedGetter ) ) {
+			return;
+		}
+		theEntity.getThisScope().put( getUDF.getName(), getUDF );
+		theEntity.getVariablesScope().put( getUDF.getName(), getUDF );
+	}
+
+	/**
+	 * Create a `get*` accessor for a to-many association (e.g. {@code getVehicles()}) that, in facade (POJO) mode, returns
+	 * a stable snapshot of the collection rather than the live {@link FacadeCollectionView}.
+	 * <p>
+	 * The facade view is a live window over Hibernate's managed collection, so structurally modifying the association
+	 * while iterating what {@code getX()} returned (the common {@code getChildren().each( c => parent.removeChild( c ) )}
+	 * pattern) would shift indices under BoxLang's index-based iteration and drop or null elements. Returning a snapshot
+	 * (a copy of the current {@link IClassRunnable} elements) makes iteration stable while {@code addX}/{@code removeX}
+	 * keep mutating the live view underneath - matching BoxLang {@code Array} semantics. An unmanaged entity's scope
+	 * still holds a plain {@code Array}, which is returned as-is (live).
+	 *
+	 * @param associationMeta The metadata for the association.
+	 *
+	 * @return A DynamicFunction that overrides the generated accessor for this association.
+	 */
+	public DynamicFunction getToManyGetMethod( IStruct associationMeta ) {
+		String	propertyName	= associationMeta.getAsString( Key._NAME );
+		Key		collectionKey	= Key.of( propertyName );
+		Key		methodName		= Key.of( "get" + Character.toUpperCase( propertyName.charAt( 0 ) ) + propertyName.substring( 1 ) );
+		return new DynamicFunction(
+		    methodName,
+		    ( context, function ) -> {
+			    Object collection = context.getThisClass().getVariablesScope().get( collectionKey );
+			    if ( collection instanceof FacadeCollectionView view ) {
+				    // Managed collection: reads from a snapshot (safe to removeX() while iterating), writes made through the
+				    // returned array (append/arrayAppend/deleteAt/...) go to Hibernate's live collection so they persist.
+				    return Array.fromList( new ortus.boxlang.modules.orm.hibernate.facade.ToManyGetterView( view ) );
+			    }
+			    return collection;
+		    },
+		    new Argument[] {},
+		    "any",
+		    "Returns the [" + collectionKey.getName() + "] association collection.",
+		    Struct.EMPTY
+		);
+	}
+
+	/**
 	 * Create an `add*` method for the entity association, like `addManufacturer()`, which appends the provided entity to the association.
 	 * <p>
 	 * Supports both array and struct associations, or, in the Hibernate vernacular, "bag" and "map" collections.
@@ -379,6 +410,7 @@ public class BoxClassInstantiator implements Instantiator {
 	 *
 	 * @return A DynamicFunction that can be injected into the entity class.
 	 */
+	@SuppressWarnings( "unchecked" )
 	public DynamicFunction getAddMethod( String collectionType, IStruct associationMeta ) {
 		// uses the singular name, if it exists
 		Key	methodName		= getMethodName( "add", associationMeta );
@@ -387,7 +419,7 @@ public class BoxClassInstantiator implements Instantiator {
 		return new DynamicFunction(
 		    methodName,
 		    ( context, function ) -> {
-			    boolean		isArrayCollection	= collectionType == "bag";
+			    boolean		isArrayCollection	= "bag".equals( collectionType );
 
 			    Object		itemToAdd			= context.getArgumentsScope().get( collectionKey );
 			    VariablesScope variablesScope	= context.getThisClass().getVariablesScope();
@@ -406,12 +438,19 @@ public class BoxClassInstantiator implements Instantiator {
 				    if ( bag instanceof PersistentBag bagCollection ) {
 					    bagCollection.add( itemToAdd );
 				    } else {
-					    ( ( Array ) bag ).append( itemToAdd );
+					    // Plain Array (unmanaged entity) or FacadeCollectionView (managed); both are List<Object>. The view wraps
+					    // the added IClassRunnable into a facade and pushes it onto the managed Hibernate collection.
+					    ( ( List<Object> ) bag ).add( itemToAdd );
 				    }
 			    } else {
-				    // @TODO: implement/test this
+				    // Struct-typed collection: a BoxLang Struct (unmanaged entity) or a FacadeMapView over Hibernate's managed map.
 				    String structKey = StringCaster.cast( context.getArgumentsScope().get( Key.key ) );
-				    variablesScope.getAsStruct( collectionKey ).put( structKey, itemToAdd );
+				    Object map		= variablesScope.get( collectionKey );
+				    if ( map instanceof IStruct struct ) {
+					    struct.put( structKey, itemToAdd );
+				    } else {
+					    ( ( java.util.Map<Object, Object> ) map ).put( structKey, itemToAdd );
+				    }
 			    }
 
 			    // Return this for chainability.
@@ -430,14 +469,14 @@ public class BoxClassInstantiator implements Instantiator {
 	 * Create an `remove*` method for the entity association, like `removeManufacturer()`, which removes the provided entity from the association, if
 	 * found.
 	 * <p>
-	 * Supports both array and struct associations, or, in the Hibernate vernacular, "bag" and "map" collections. Entities are matched by their
-	 * identifier property; scalar values from a simple-value collection (`fieldtype="collection"`) are matched by equality.
+	 * Supports both array and struct associations, or, in the Hibernate vernacular, "bag" and "map" collections.
 	 *
 	 * @param collectionType  The type of collection, like 'bag' or 'map'.
 	 * @param associationMeta The metadata for the association.
 	 *
 	 * @return A DynamicFunction that can be injected into the entity class.
 	 */
+	@SuppressWarnings( "unchecked" )
 	public DynamicFunction getRemoveMethod( String collectionType, IStruct associationMeta ) {
 		// uses the singular name, if it exists
 		Key	methodName		= getMethodName( "remove", associationMeta );
@@ -446,10 +485,8 @@ public class BoxClassInstantiator implements Instantiator {
 		return new DynamicFunction(
 		    methodName,
 		    ( context, function ) -> {
-			    boolean		isArrayCollection	= collectionType == "bag";
-			    List<Key>	keys				= this.entityMetamodel.getIdentifierProperty().getName() != null
-			        ? List.of( Key.of( this.entityMetamodel.getIdentifierProperty().getName() ) )
-			        : new ArrayList<>();
+			    boolean		isArrayCollection	= "bag".equals( collectionType );
+			    // An entity on a to-many association, or the element value (string, number...) on a fieldtype="collection".
 			    Object		itemToRemove		= context.getArgumentsScope().get( collectionKey );
 			    VariablesScope variablesScope	= context.getThisClass().getVariablesScope();
 
@@ -465,34 +502,40 @@ public class BoxClassInstantiator implements Instantiator {
 				    Object collection = variablesScope.get( collectionKey );
 				    if ( collection instanceof PersistentBag bagCollection ) {
 					    bagCollection.remove( itemToRemove );
-				    } else if ( ! ( itemToRemove instanceof IClassRunnable entityToRemove ) ) {
-					    // simple-value collection (fieldtype="collection"): scalars are removed by equality
-					    ( ( Array ) collection ).remove( itemToRemove );
 				    } else {
-					    Array arrayCollection = ( Array ) collection;
-					    arrayCollection.stream()
-					        .filter( IClassRunnable.class::isInstance )
-					        .map( IClassRunnable.class::cast )
-					        .filter( item -> {
-						        VariablesScope itemVariablesScope	= item.getVariablesScope();
-						        VariablesScope itemToRemoveVariablesScope = entityToRemove.getVariablesScope();
-						        for ( Key key : keys ) {
-							        if ( !itemVariablesScope.containsKey( key ) || !itemToRemoveVariablesScope.containsKey( key ) ) {
-								        return false;
-							        }
-							        if ( !itemVariablesScope.get( key ).equals( itemToRemoveVariablesScope.get( key ) ) ) {
-								        return false;
-							        }
-						        }
-						        return true;
-					        } )
-					        .findFirst()
-					        .ifPresent( arrayCollection::remove );
+					    // Remove the element the developer passed. It comes from iterating this same association, so it matches
+					    // regardless of the element's id property name (not necessarily the owner's - e.g. owner id "id", element
+					    // id "vin").
+					    List<Object> arrayCollection = ( List<Object> ) collection;
+					    if ( arrayCollection instanceof Array ) {
+						    // Unmanaged BoxLang Array of transients: prefer an exact identity match so a distinct-but-equal transient
+						    // (two content-equal, id-less instances) is not removed by mistake; fall back to equals().
+						    int identityIndex = indexOfIdentity( arrayCollection, itemToRemove );
+						    if ( identityIndex >= 0 ) {
+							    arrayCollection.remove( identityIndex );
+						    } else {
+							    arrayCollection.remove( itemToRemove );
+						    }
+					    } else {
+						    // Managed FacadeCollectionView: its remove()/equals() unwrap facades so an IClassRunnable argument matches
+						    // its managed facade in the backing collection.
+						    if ( !arrayCollection.remove( itemToRemove ) ) {
+							    arrayCollection.stream()
+							        .filter( item -> item == itemToRemove || java.util.Objects.equals( item, itemToRemove ) )
+							        .findFirst()
+							        .ifPresent( arrayCollection::remove );
+						    }
+					    }
 				    }
 			    } else {
 				    // @TODO: test this!
 				    String structKey = StringCaster.cast( context.getArgumentsScope().get( Key.key ) );
-				    variablesScope.getAsStruct( collectionKey ).remove( structKey );
+				    Object map		= variablesScope.get( collectionKey );
+				    if ( map instanceof IStruct struct ) {
+					    struct.remove( Key.of( structKey ) );
+				    } else if ( map instanceof java.util.Map<?, ?> javaMap ) {
+					    javaMap.remove( structKey );
+				    }
 			    }
 
 			    // Return this for chainability.
@@ -523,5 +566,17 @@ public class BoxClassInstantiator implements Instantiator {
 		)
 		    .invokeConstructor( context )
 		    .unWrapBoxLangClass();
+	}
+
+	/**
+	 * Index of the first element that is the exact same instance ({@code ==}) as {@code target}, or {@code -1} if none.
+	 */
+	private static int indexOfIdentity( List<Object> list, Object target ) {
+		for ( int i = 0; i < list.size(); i++ ) {
+			if ( list.get( i ) == target ) {
+				return i;
+			}
+		}
+		return -1;
 	}
 }

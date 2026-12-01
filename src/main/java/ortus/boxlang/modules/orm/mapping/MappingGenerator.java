@@ -42,11 +42,11 @@ import ortus.boxlang.modules.orm.ORMService;
 import ortus.boxlang.modules.orm.config.ORMConfig;
 import ortus.boxlang.modules.orm.config.ORMKeys;
 import ortus.boxlang.modules.orm.mapping.inspectors.AbstractEntityMeta;
+import ortus.boxlang.modules.orm.mapping.inspectors.AnnotationFlags;
 import ortus.boxlang.runtime.BoxRuntime;
 import ortus.boxlang.runtime.context.IBoxContext;
 import ortus.boxlang.runtime.context.RequestBoxContext;
 import ortus.boxlang.runtime.context.ThreadBoxContext;
-import ortus.boxlang.runtime.dynamic.casters.BooleanCaster;
 import ortus.boxlang.runtime.dynamic.casters.StructCaster;
 import ortus.boxlang.runtime.interop.DynamicObject;
 import ortus.boxlang.runtime.loader.ClassLocator;
@@ -85,9 +85,9 @@ public class MappingGenerator {
 	private static final String[]		ENTITY_EXTENSIONS			= { ".bx", ".cfc" };
 
 	/**
-	 * File extension for XML mapping files.
+	 * File extension for the modern Hibernate 7 {@code mapping.xml} format, the only mapping format the module emits.
 	 */
-	private static final String			HBM_XML_EXT					= ".hbm.xml";
+	private static final String			ORM_XML_EXT					= ".orm.xml";
 
 	/**
 	 * The maximum number of entities to process synchronously.
@@ -162,28 +162,49 @@ public class MappingGenerator {
 			new File( this.saveDirectory ).mkdirs();
 		}
 
-		for ( String entityPath : config.entityPaths ) {
-			// Contract the mapping path if it coming in as absolute drive path
-			if ( Path.of( entityPath ).isAbsolute() && FileSystemUtil.exists( entityPath ) ) {
-				entityPath = FileSystemUtil.contractPath( context, entityPath ).relativePath().toString();
-			}
-			this.entityPaths.add( Struct.of(
-			    ORMKeys.mappedPath, entityPath,
-			    ORMKeys.expandedPath, FileSystemUtil.expandPath( context, entityPath ).absolutePath().toString()
-			) );
-		}
+		this.entityPaths.addAll( resolveEntityRoots( context, config ) );
 
-		if ( this.entityPaths.isEmpty() ) {
-			this.entityPaths.add(
-			    Struct.of(
-			        ORMKeys.mappedPath, "/",
-			        ORMKeys.expandedPath, FileSystemUtil.expandPath( context, "." ).absolutePath().toString()
-			    )
-			);
+		if ( config.entityPaths == null || config.entityPaths.length == 0 ) {
 			logger.warn(
 			    "No entity paths found in ORM configuration; defaulting to app root. Which makes things REAALLLLYYYY SLOW!! (You should STRONGLY consider setting an 'entityPaths' array in your ORM settings.)"
 			);
 		}
+	}
+
+	/**
+	 * The folders entities are discovered in, each as its BoxLang path ({@code mappedPath}, e.g. {@code /timebox/models})
+	 * and its absolute folder ({@code expandedPath}). An absolute {@code entityPaths} entry is contracted to its mapping
+	 * path; with no {@code entityPaths} the application root ({@code /}) is used.
+	 * <p>
+	 * The boot cache records entity sources relative to these roots, so the paths stay valid wherever the application is
+	 * deployed.
+	 *
+	 * @param context The request context the paths are expanded in.
+	 * @param config  The ORM configuration.
+	 *
+	 * @return The entity roots, in {@code entityPaths} order.
+	 */
+	public static List<IStruct> resolveEntityRoots( IBoxContext context, ORMConfig config ) {
+		List<IStruct> roots = new ArrayList<>();
+		if ( config.entityPaths != null ) {
+			for ( String entityPath : config.entityPaths ) {
+				// Contract the mapping path if it coming in as absolute drive path
+				if ( Path.of( entityPath ).isAbsolute() && FileSystemUtil.exists( entityPath ) ) {
+					entityPath = FileSystemUtil.contractPath( context, entityPath ).relativePath().toString();
+				}
+				roots.add( Struct.of(
+				    ORMKeys.mappedPath, entityPath,
+				    ORMKeys.expandedPath, FileSystemUtil.expandPath( context, entityPath ).absolutePath().toString()
+				) );
+			}
+		}
+		if ( roots.isEmpty() ) {
+			roots.add( Struct.of(
+			    ORMKeys.mappedPath, "/",
+			    ORMKeys.expandedPath, FileSystemUtil.expandPath( context, "." ).absolutePath().toString()
+			) );
+		}
+		return roots;
 	}
 
 	/**
@@ -249,7 +270,29 @@ public class MappingGenerator {
 			    metaParseTime, this.entities.size(), doParallel ? "parallel" : "sequential" );
 		}
 
-		// Phase 3: Generate XML mapping files for each entity
+		// Phase 3a-: useDBForMapping fills in missing ormtypes and ids from the existing tables (Adobe ColdFusion
+		// compatibility), before the metadata below is built from the annotations.
+		if ( config.useDBForMapping ) {
+			for ( EntityRecord entity : this.entities ) {
+				entity.getMetadata().put( ORMKeys.classFQN, entity.getClassFQN() );
+				entity.getMetadata().computeIfAbsent( Key.datasource, ( key ) -> entity.getDatasource() );
+			}
+			DatabaseMappingInspector.apply( this.entities, this.context );
+		}
+
+		// Phase 3a: Build the normalized entity metadata for EVERY entity first, so that XML generation (which may inspect other entities, e.g. to
+		// determine an inheritance root's strategy or resolve an inverse collection's owning side) always sees a fully-populated entity set.
+		for ( EntityRecord entity : this.entities ) {
+			IStruct meta = entity.getMetadata();
+			// We need this for inheritance
+			meta.put( ORMKeys.classFQN, entity.getClassFQN() );
+			// ensure the 'datasource' key is populated with our default logic
+			meta.computeIfAbsent( Key.datasource, ( key ) -> entity.getDatasource() );
+			// Build the entity metadata
+			entity.setEntityMeta( AbstractEntityMeta.autoDiscoverMetaType( meta ) );
+		}
+
+		// Phase 3b: Generate XML mapping files for each entity
 		// Change this to a stream if we will be doing parallel processing
 		long xmlGenStart = System.currentTimeMillis();
 		for ( EntityRecord entity : this.entities ) {
@@ -257,12 +300,6 @@ public class MappingGenerator {
 			String	name	= meta.getAsString( Key.simpleName );
 			String	path	= meta.getAsString( Key.path );
 			Path	xmlPath	= getXMLPathForEntity( name, path );
-			// We need this for inheritance
-			meta.put( ORMKeys.classFQN, entity.getClassFQN() );
-			// ensure the 'datasource' key is populated with our default logic
-			meta.computeIfAbsent( Key.datasource, ( key ) -> entity.getDatasource() );
-			// Build the entity metadata
-			entity.setEntityMeta( AbstractEntityMeta.autoDiscoverMetaType( meta ) );
 			if ( config.generateMappings ) {
 				// we reset the XML path just in case there was a parse error and ignoreParseErrors is true.
 				// If this happens we allow the entity to have a null XML file path, and we just continue forward.
@@ -322,7 +359,9 @@ public class MappingGenerator {
 					    e.printStackTrace();
 					    logger.error( "Failed to walk path: [{}]", path.toString(), e );
 				    } else {
-					    throw new BoxRuntimeException( String.format( "Failed to walk path: [%s]", path ), e );
+					    throw new BoxRuntimeException( String.format(
+					        "The entity folder [%s] does not exist or cannot be read. Check this.ormSettings.entityPaths (cfclocation) in Application.bx.",
+					        path ), e );
 				    }
 			    }
 			    return null;
@@ -345,8 +384,7 @@ public class MappingGenerator {
 		}
 		IStruct annotations = entityMeta.getAsStruct( Key.annotations );
 		if ( annotations.containsKey( ORMKeys.entity ) ||
-		    ( annotations.containsKey( ORMKeys.persistent ) &&
-		        BooleanCaster.cast( annotations.getOrDefault( ORMKeys.persistent, "false" ) ) ) ) {
+		    AnnotationFlags.isTrue( annotations, ORMKeys.persistent, false ) ) {
 			if ( logger.isDebugEnabled() )
 				logger.debug(
 				    "Class is 'persistent'; generating XML: [{}] ",
@@ -440,6 +478,72 @@ public class MappingGenerator {
 	}
 
 	/**
+	 * Store {@code true} for every switch annotation written without a value on a class's live metadata: the class
+	 * annotations, each property's annotations, and the same for its parents. Only a valueless switch changes, and only
+	 * to {@code true}, which is what it means; a trust boot publishes the same values from the boot cache.
+	 *
+	 * @param classMeta The class's live metadata.
+	 */
+	static void publishSwitches( IStruct classMeta ) {
+		IStruct current = classMeta;
+		while ( current != null ) {
+			if ( current.get( Key.annotations ) instanceof IStruct annotations ) {
+				ortus.boxlang.modules.orm.mapping.inspectors.AnnotationFlags.normalize( annotations,
+				    ortus.boxlang.modules.orm.mapping.inspectors.AnnotationFlags.ENTITY_FLAGS );
+			}
+			if ( current.get( Key.properties ) instanceof ortus.boxlang.runtime.types.Array properties ) {
+				for ( Object property : properties ) {
+					if ( property instanceof IStruct prop && prop.get( Key.annotations ) instanceof IStruct propAnnotations ) {
+						ortus.boxlang.modules.orm.mapping.inspectors.AnnotationFlags.normalize( propAnnotations,
+						    ortus.boxlang.modules.orm.mapping.inspectors.AnnotationFlags.PROPERTY_FLAGS );
+					}
+				}
+			}
+			current = current.get( Key._EXTENDS ) instanceof IStruct parent && !parent.isEmpty() ? parent : null;
+		}
+	}
+
+	/**
+	 * Name a class, and each parent in its {@code extends} chain, after its file.
+	 * <p>
+	 * BoxLang names a class after the mapping that reaches it: {@code /blog/models/User.bx} through a {@code /blog}
+	 * mapping is {@code blog.models.User}, simple name {@code User}. A class no mapping reaches, such as an entity in a
+	 * relative {@code entityPaths} folder of a CLI script ({@code boxlang app.bxs}) or of {@code module:orm generate}, is
+	 * named after its whole folder path instead, so its simple name is {@code tmpappmodelsUser}. The entity name, the
+	 * Hibernate mapping and the generated facade all come from the simple name, so it is set back to the file name
+	 * ({@code User}) here, where the metadata is read.
+	 *
+	 * @param meta The class metadata (a copy: it is changed in place).
+	 *
+	 * @return The same metadata.
+	 */
+	static IStruct withFileClassNames( IStruct meta ) {
+		IStruct current = meta;
+		while ( current != null ) {
+			String	path		= current.getAsString( Key.path );
+			String	simpleName	= current.getAsString( Key.simpleName );
+			if ( path != null && !path.isBlank() && simpleName != null ) {
+				String	fileName	= Path.of( path ).getFileName().toString();
+				int		dot			= fileName.lastIndexOf( '.' );
+				String	baseName	= dot > 0 ? fileName.substring( 0, dot ) : fileName;
+				if ( !baseName.equalsIgnoreCase( simpleName ) ) {
+					current.put( Key.simpleName, baseName );
+				}
+			}
+			// Walk up the parents, copying each one before it is changed: the nested structs are shared too.
+			Object parent = current.get( Key._EXTENDS );
+			if ( parent instanceof IStruct parentMeta && !parentMeta.isEmpty() ) {
+				IStruct parentCopy = new Struct( parentMeta );
+				current.put( Key._EXTENDS, parentCopy );
+				current = parentCopy;
+			} else {
+				current = null;
+			}
+		}
+		return meta;
+	}
+
+	/**
 	 * Determine the entity name from the given entity metadata.
 	 *
 	 * @param meta The entity metadata.
@@ -489,9 +593,12 @@ public class MappingGenerator {
 			if ( classObj.hasMethodNoCase( "getMetaStatic" ) ) {
 				Object metaObj = classObj.invokeStatic( context, "getMetaStatic" );
 				if ( metaObj instanceof IStruct classMeta ) {
+					// Switches written without a value (@persistent, @unique) mean true: say so on the class's own metadata
+					// too, so code that reads it (getClassMetadata(), framework populators) sees true, as after a trust boot.
+					publishSwitches( classMeta );
 					// Defensive copy: getMetaStatic() returns a shared class-level struct.
 					// We must not mutate it, or altered values will leak across applications.
-					return new Struct( classMeta );
+					return withFileClassNames( new Struct( classMeta ) );
 				}
 			}
 		} catch ( Exception e ) {
@@ -548,6 +655,9 @@ public class MappingGenerator {
 				logger.debug( "Writing Hibernate XML mapping file for entity [{}] to [{}]", name, xmlPath );
 
 			String finalXML = generateXML( entity );
+			// Keep the mapping in memory so the session factory can combine mappings without re-reading from disk, and so
+			// the ORM manifest can store it.
+			entity.setXmlMapping( finalXML );
 			Files.write( xmlPath, !finalXML.isEmpty() ? finalXML.getBytes() : new byte[ 0 ] );
 
 		} catch ( IOException e ) {
@@ -565,7 +675,7 @@ public class MappingGenerator {
 	/**
 	 * Generate the XML mapping for the given entity metadata.
 	 * <p>
-	 * Calls the HibernateXMLWriter to generate the XML mapping, then wraps it with a bit of pre and post XML to close out the file.
+	 * Calls the MappingXMLWriter to generate the modern Hibernate 7 {@code mapping.xml}, then serializes the document to a string.
 	 *
 	 * @param entity The EntityRecord instance.
 	 *
@@ -574,7 +684,8 @@ public class MappingGenerator {
 	 */
 	private String generateXML( EntityRecord entity ) {
 		try {
-			Document			doc			= new HibernateXMLWriter( entity.getEntityMeta(), this::entityLookup, this.config ).generateXML();
+			Document			doc			= new MappingXMLWriter( entity.getEntityMeta(), this::entityLookup, this.config, rootInheritanceStrategy( entity ) )
+			    .generateXML();
 
 			TransformerFactory	tf			= TransformerFactory.newInstance();
 			Transformer			transformer	= tf.newTransformer();
@@ -582,8 +693,7 @@ public class MappingGenerator {
 			transformer.setOutputProperty( OutputKeys.INDENT, "yes" );
 			transformer.setOutputProperty( OutputKeys.OMIT_XML_DECLARATION, "no" );
 			transformer.setOutputProperty( OutputKeys.METHOD, "xml" );
-			transformer.setOutputProperty( OutputKeys.DOCTYPE_PUBLIC, doc.getDoctype().getPublicId() );
-			transformer.setOutputProperty( OutputKeys.DOCTYPE_SYSTEM, doc.getDoctype().getSystemId() );
+			// The modern mapping.xml format has no DOCTYPE (root <entity-mappings> is namespace-detected), so none is emitted.
 
 			StringWriter writer = new StringWriter();
 
@@ -599,6 +709,48 @@ public class MappingGenerator {
 		}
 
 		return "";
+	}
+
+	/**
+	 * Determine the JPA inheritance strategy to declare on an entity when it is the root of an inheritance hierarchy (in the modern {@code mapping.xml}
+	 * format), or {@code null} when it is not a hierarchy root.
+	 * <p>
+	 * A root that carries a discriminator is {@code SINGLE_TABLE} (its subclasses map by {@code discriminator-value}); a root without a discriminator but
+	 * with at least one subclass is {@code JOINED} (its subclasses declare their own tables). A root with no subclasses returns {@code null}.
+	 *
+	 * @param entity The (potential) root entity.
+	 *
+	 * @return {@code "SINGLE_TABLE"}, {@code "JOINED"}, or {@code null}.
+	 */
+	private String rootInheritanceStrategy( EntityRecord entity ) {
+		var meta = entity.getEntityMeta();
+		if ( meta == null || meta.isSubclass() ) {
+			return null;
+		}
+		String entityName = entity.getEntityName();
+		if ( entityName == null ) {
+			return null;
+		}
+		boolean hasChildren = this.entities.stream().anyMatch( candidate -> {
+			var cm = candidate.getEntityMeta();
+			if ( cm == null || !cm.isSubclass() ) {
+				return false;
+			}
+			var pm = cm.getParentMeta();
+			if ( pm == null || pm.isEmpty() ) {
+				return false;
+			}
+			var		pa			= pm.getAsStruct( Key.annotations );
+			String	parentName	= pa != null ? pa.getAsString( ORMKeys.entityName ) : null;
+			if ( parentName == null || parentName.isBlank() ) {
+				parentName = pm.getAsString( Key.simpleName );
+			}
+			return parentName != null && parentName.equalsIgnoreCase( entityName );
+		} );
+		if ( !hasChildren ) {
+			return null;
+		}
+		return meta.getDiscriminator().containsKey( Key._name ) ? "SINGLE_TABLE" : "JOINED";
 	}
 
 	/**
@@ -619,8 +771,8 @@ public class MappingGenerator {
 		}
 		String fileExt = path.substring( path.lastIndexOf( '.' ) );
 		return this.saveAlongsideEntity
-		    ? Path.of( path.replace( fileExt, MappingGenerator.HBM_XML_EXT ) )
-		    : Path.of( this.saveDirectory, name + MappingGenerator.HBM_XML_EXT );
+		    ? Path.of( path.replace( fileExt, MappingGenerator.ORM_XML_EXT ) )
+		    : Path.of( this.saveDirectory, name + MappingGenerator.ORM_XML_EXT );
 	}
 
 	/**

@@ -35,7 +35,7 @@ import ortus.boxlang.runtime.types.util.ListUtil;
  * A "Classic", aka traditional, implementation of the property metadata configuration.
  *
  * i.e. handles translating CFML property annotations like `sqltype="varchar"` into the IPropertyMeta interface for consistent reference by the
- * HibernateXMLWriter.
+ * MappingXMLWriter.
  *
  * @since 1.0.0
  */
@@ -48,8 +48,12 @@ public class ClassicPropertyMeta extends AbstractPropertyMeta {
 		if ( this.fieldType == null ) {
 			this.fieldType = FIELDTYPE.fromString( annotations.getAsString( ORMKeys.fieldtype ) );
 			if ( this.fieldType == null ) {
-				throw new BoxRuntimeException( String.format( "Unknown field type '%s' for property '%s' on entity '%s'",
-				    annotations.getAsString( ORMKeys.fieldtype ), this.name, this.entityName ) );
+				java.util.List<String> valid = java.util.List.of( "column", "id", "version", "timestamp", "one-to-one", "one-to-many",
+				    "many-to-one", "many-to-many", "collection" );
+				throw new BoxRuntimeException( String.format( "Unknown fieldtype '%s' for property '%s' on entity '%s'.%s Valid field types: %s.",
+				    annotations.getAsString( ORMKeys.fieldtype ), this.name, this.entityName,
+				    ortus.boxlang.modules.orm.errors.ORMErrors.suggestion( annotations.getAsString( ORMKeys.fieldtype ), valid ),
+				    String.join( ", ", valid ) ) );
 			}
 		}
 		if ( this.getFieldType() == FIELDTYPE.VERSION ) {
@@ -62,9 +66,13 @@ public class ClassicPropertyMeta extends AbstractPropertyMeta {
 					this.ormType = dataType.trim().toLowerCase();
 				}
 			}
-			// Validate
-			if ( !List.of( "int", "long", "short" ).contains( this.ormType ) ) {
-				logger.error( "ORM type '{}' is not a valid type for version property '{}' on entity '{}'.", this.ormType, this.name, this.entityName );
+			// Validate: Hibernate supports a numeric (int/long/short) or a temporal (timestamp) version. Accept the common
+			// ormType spellings (raw and normalized) so a documented `integer` version is not falsely rejected.
+			if ( !List.of( "int", "integer", "long", "biginteger", "big_integer", "bigint", "short", "tinyint", "tinyinteger",
+			    "timestamp", "datetime", "date" ).contains( this.ormType ) ) {
+				logger.error(
+				    "ORM type '{}' is not a valid type for version property '{}' on entity '{}'. Use a numeric (integer/long/short) or timestamp type.",
+				    this.ormType, this.name, this.entityName );
 			}
 		}
 
@@ -117,15 +125,10 @@ public class ClassicPropertyMeta extends AbstractPropertyMeta {
 		// Update fieldtype annotation just in case we altered it.
 		annotations.put( ORMKeys.fieldtype, associationType );
 
-		// Compare against the normalized (lower-cased, trimmed) type: the annotation itself may be mixed case,
-		// e.g. fieldtype="Collection" or fieldtype="One-To-Many", and FIELDTYPE.fromString() accepts that.
-		final String	finalAssociationType	= association.getAsString( Key.type );
-		// to-many associations and simple-value collections (`fieldtype="collection"`, a <bag>/<map> of
-		// scalars in a link table) share the collection annotations: type, batchsize, structKey*, element*
-		final boolean	isCollection			= finalAssociationType.endsWith( "-to-many" ) || finalAssociationType.equals( "collection" );
+		final String finalAssociationType = associationType;
 
-		if ( isCollection ) {
-			// IS A COLLECTION
+		if ( finalAssociationType.endsWith( "-to-many" ) || finalAssociationType.equalsIgnoreCase( "collection" ) ) {
+			// IS A COLLECTION (an entity to-many, or a value/element collection when fieldtype="collection")
 			association.compute( ORMKeys.collectionType, ( key, object ) -> {
 				String propertyType = annotations.getAsString( Key.type );
 				if ( propertyType == null || propertyType.isBlank() || propertyType.trim().equalsIgnoreCase( "any" )
@@ -166,16 +169,6 @@ public class ClassicPropertyMeta extends AbstractPropertyMeta {
 					    this.name, this.entityName );
 				}
 				association.put( ORMKeys.elementType, StringCaster.cast( annotations.getOrDefault( ORMKeys.elementType, "string" ) ) );
-			} else if ( finalAssociationType.equals( "collection" ) ) {
-				logger.error( "Missing required `elementColumn` annotation for collection property '{}' on entity '{}'", this.name, this.entityName );
-				// @TODO: Respect ignoreParseErrors setting and only log an error.
-				throw new BoxRuntimeException( String.format( "Missing required 'elementColumn' annotation for collection property [%s] on entity [%s]",
-				    this.name, this.entityName ) );
-			}
-			if ( finalAssociationType.equals( "collection" ) && !annotations.containsKey( ORMKeys.fkcolumn ) ) {
-				logger.error( "Missing required `fkcolumn` annotation for collection property '{}' on entity '{}'", this.name, this.entityName );
-				throw new BoxRuntimeException( String.format( "Missing required 'fkcolumn' annotation for collection property [%s] on entity [%s]",
-				    this.name, this.entityName ) );
 			}
 		}
 		if ( annotations.containsKey( ORMKeys.lazy ) ) {
@@ -184,7 +177,7 @@ public class ClassicPropertyMeta extends AbstractPropertyMeta {
 				// helpx.adobe.com/coldfusion/developing-applications/coldfusion-orm/performance-optimization/lazy-loading.html
 				String lazy = StringCaster.cast( annotations.get( ORMKeys.lazy ) ).trim().toLowerCase();
 				if ( "true".equals( lazy ) ) {
-					lazy = isCollection
+					lazy = finalAssociationType.endsWith( "-to-many" )
 					    && ( association.get( ORMKeys.collectionType ).equals( "map" ) || association.get( ORMKeys.collectionType ).equals( "bag" ) )
 					        ? "true"
 					        : "proxy";
@@ -239,7 +232,7 @@ public class ClassicPropertyMeta extends AbstractPropertyMeta {
 			    ( key, object ) -> BooleanCaster.cast( annotations.get( ORMKeys.missingRowIgnored ) ) ? "ignore" : "exception" );
 		}
 		if ( annotations.containsKey( ORMKeys.constrained ) ) {
-			association.put( ORMKeys.constrained, BooleanCaster.cast( annotations.getAsString( ORMKeys.constrained ) ) );
+			association.put( ORMKeys.constrained, BooleanCaster.cast( annotations.get( ORMKeys.constrained ) ) );
 		}
 		if ( annotations.containsKey( ORMKeys.cascade ) ) {
 			/*
@@ -249,7 +242,7 @@ public class ClassicPropertyMeta extends AbstractPropertyMeta {
 			 * The possible values are:
 			 * persist, merge, delete, save-update, evict, replicate, lock, refresh, all, none
 			 */
-			association.put( ORMKeys.cascade, annotations.getAsString( ORMKeys.cascade ) );
+			association.put( ORMKeys.cascade, translateCascade( annotations.getAsString( ORMKeys.cascade ) ) );
 		}
 		// Alias 'foreignKeyName' to 'foreignKey'
 		if ( annotations.containsKey( ORMKeys.foreignKeyName ) ) {
@@ -260,6 +253,9 @@ public class ClassicPropertyMeta extends AbstractPropertyMeta {
 		}
 		if ( annotations.containsKey( ORMKeys.inverse ) ) {
 			association.put( ORMKeys.inverse, BooleanCaster.cast( annotations.get( ORMKeys.inverse ) ) );
+		}
+		if ( annotations.containsKey( ORMKeys.onDelete ) ) {
+			association.put( ORMKeys.onDelete, translateOnDelete( annotations.getAsString( ORMKeys.onDelete ) ) );
 		}
 		if ( annotations.containsKey( ORMKeys.linkTable ) ) {
 			association.putIfAbsent( Key.table, annotations.getAsString( ORMKeys.linkTable ) );
@@ -396,4 +392,46 @@ public class ClassicPropertyMeta extends AbstractPropertyMeta {
 
 		return params;
 	}
+
+	/**
+	 * Normalize the {@code onDelete} property attribute: the database's own {@code ON DELETE} action for the foreign key.
+	 * <p>
+	 * Only {@code cascade} (the database deletes the child rows with the parent row) and {@code noaction} (the default) are
+	 * supported.
+	 *
+	 * @param onDelete The attribute value.
+	 *
+	 * @return "cascade" or "noaction".
+	 *
+	 * @throws ortus.boxlang.runtime.types.exceptions.BoxRuntimeException For any other value.
+	 */
+	private static String translateOnDelete( String onDelete ) {
+		String value = onDelete == null ? "" : onDelete.trim().toLowerCase().replace( "-", "" ).replace( "_", "" ).replace( " ", "" );
+		return switch ( value ) {
+			case "cascade" -> "cascade";
+			case "", "noaction", "none" -> "noaction";
+			default -> throw new ortus.boxlang.runtime.types.exceptions.BoxRuntimeException(
+			    "Invalid onDelete value [" + onDelete + "]. Supported values are [cascade] and [noaction]." );
+		};
+	}
+
+	/**
+	 * Translate legacy Hibernate 5 cascade style names to their Hibernate 7 equivalents.
+	 * <p>
+	 * Hibernate 7 removed the <code>save-update</code> cascade style (along with <code>Session.saveOrUpdate()</code>). Its closest
+	 * equivalent is cascading both <code>persist</code> and <code>merge</code>. All other styles pass through unchanged.
+	 *
+	 * @param cascade Comma-separated list of cascade styles as declared on the property.
+	 *
+	 * @return The translated, comma-separated cascade list.
+	 */
+	private static String translateCascade( String cascade ) {
+		return java.util.Arrays.stream( cascade.split( "," ) )
+		    .map( String::trim )
+		    .filter( style -> !style.isEmpty() )
+		    .map( style -> style.equalsIgnoreCase( "save-update" ) ? "persist,merge" : style.toLowerCase() )
+		    .distinct()
+		    .collect( java.util.stream.Collectors.joining( "," ) );
+	}
+
 }

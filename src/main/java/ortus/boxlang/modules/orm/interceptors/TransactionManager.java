@@ -17,17 +17,15 @@
  */
 package ortus.boxlang.modules.orm.interceptors;
 
+import java.util.function.BiConsumer;
+
 import org.hibernate.Session;
 
-import ortus.boxlang.modules.orm.ORMApp;
 import ortus.boxlang.modules.orm.ORMContext;
-import ortus.boxlang.modules.orm.ORMService;
-import ortus.boxlang.modules.orm.config.ORMConfig;
-import ortus.boxlang.modules.orm.config.ORMKeys;
 import ortus.boxlang.runtime.context.IBoxContext;
-import ortus.boxlang.runtime.context.IJDBCCapableContext;
 import ortus.boxlang.runtime.events.BaseInterceptor;
 import ortus.boxlang.runtime.events.InterceptionPoint;
+import ortus.boxlang.runtime.jdbc.PendingQuery;
 import ortus.boxlang.runtime.scopes.Key;
 import ortus.boxlang.runtime.types.IStruct;
 
@@ -40,9 +38,6 @@ import ortus.boxlang.runtime.types.IStruct;
  */
 public class TransactionManager extends BaseInterceptor {
 
-	// The properties to configure the interceptor with
-	private ORMService ormService;
-
 	/**
 	 * This method is called by the BoxLang runtime to configure the interceptor
 	 * with a Struct of properties
@@ -53,183 +48,179 @@ public class TransactionManager extends BaseInterceptor {
 	public void configure( IStruct properties ) {
 		this.properties	= properties;
 		this.logger		= getRuntime().getLoggingService().getLogger( "orm" );
-		this.ormService	= ( ( ORMService ) getRuntime().getGlobalService( ORMKeys.ORMService ) );
+	}
+
+	/*
+	 * Design note: the ORM does NOT run its own Hibernate transaction. Instead, ORMConnectionProvider
+	 * rides the BoxLang transaction connection (see that class) so BoxLang owns the real JDBC
+	 * commit/rollback, and this interceptor only synchronizes the Hibernate session with the BoxLang
+	 * transaction lifecycle:
+	 * <ul>
+	 * <li>commit/end: flush pending writes so they are emitted on the shared connection before BoxLang
+	 * commits them.</li>
+	 * <li>rollback: clear the session so it does not retain state that BoxLang rolls back at the JDBC
+	 * level.</li>
+	 * </ul>
+	 * Read-your-writes for in-transaction ORM queries is handled at the query choke points via
+	 * {@link ORMContext#flushForQuery(Session)} (Hibernate suppresses auto-flush-before-query when no
+	 * Hibernate transaction is in progress, and we deliberately run none).
+	 * <p>
+	 * Every event acts only on the ORM context already attached to the request or thread running the transaction, and
+	 * only on the Hibernate sessions it has opened ({@link ORMContext#findForContext(IBoxContext)}). A transaction in which
+	 * no ORM work ran (native queries only, or a context whose application settings do not enable the ORM, such as a
+	 * thread started with runThreadInContext()) is left alone: no ORM context is created, no session is opened and no
+	 * {@code orm.notEnabled} error is raised (BLMODULES-320).
+	 * <p>
+	 * Nested transactions are governed entirely by BoxLang (currently flattened into a single
+	 * demarcation unit unless the runtime's experimental enableNestedTransactions is on); this
+	 * interceptor treats every event uniformly and lets BoxLang decide what actually commits.
+	 */
+
+	/**
+	 * Before a SQL query ({@code queryExecute()}, {@code bx:query}, and so qb) runs inside a transaction, flush the open ORM
+	 * session of the query's datasource, so the query sees the ORM writes made earlier in the transaction (BLMODULES-318).
+	 * The flush sends the pending SQL on the transaction's connection; BoxLang still decides the commit or rollback. See
+	 * {@link ORMContext#flushForSQL(ortus.boxlang.runtime.jdbc.DataSource)} for when it does nothing.
+	 * <p>
+	 * BoxLang announces this point for every query in the runtime, so a request or thread with no ORM context returns at
+	 * once, and no ORM context or session is ever created here.
+	 *
+	 * @param args The interception data: {@code pendingQuery}, {@code sql}, {@code bindings} and {@code context}.
+	 */
+	@InterceptionPoint
+	public void preQueryExecute( IStruct args ) {
+		ORMContext ormContext = ORMContext.findForContext( args.getAs( IBoxContext.class, Key.context ) );
+		if ( ormContext == null ) {
+			return;
+		}
+		if ( args.get( Key.pendingQuery ) instanceof PendingQuery pendingQuery ) {
+			ormContext.flushForSQL( pendingQuery.getDataSource() );
+		}
 	}
 
 	@InterceptionPoint
 	public void onTransactionBegin( IStruct args ) {
-		IBoxContext	context	= args.getAs( IBoxContext.class, Key.context );
-		ORMApp		ormApp	= ormService.getORMAppByContext( context );
-		if ( ormApp == null ) {
+		ORMContext ormContext = ORMContext.findForContext( args.getAs( IBoxContext.class, Key.context ) );
+		if ( ormContext == null || !ormContext.getConfig().autoManageSession ) {
 			return;
 		}
-		IJDBCCapableContext	jdbcContext	= context.getParentOfType( IJDBCCapableContext.class );
-		ORMContext			ormContext	= ORMContext.getForContext( jdbcContext );
-		ORMConfig			config		= ormContext.getConfig();
-
-		ormApp.getDatasources().forEach( ( datasource ) -> {
-			Session ormSession = ormContext.getSession( datasource );
-			if ( config.autoManageSession ) {
-				// Ensure any pending operations are flushed before starting the transaction
-				// Lucee compat:
-				// https://github.com/Ortus-Solutions/extension-hibernate/blob/857aef3241c7aebaf179cdeb2217a0a3e4ff6be6/extension/src/main/java/ortus/extension/orm/HibernateORMTransaction.java#L48
-				ormSession.flush();
-			}
-			// We should never hit this conditional as long as BoxLang does not support nested transactions
-			if ( ormSession.isJoinedToTransaction() ) {
-				if ( logger.isDebugEnabled() ) {
-					logger.debug(
-					    "Session [{}] is for datasource [{}] already joined to a transaction",
-					    ormSession,
-					    datasource.getName()
-					);
-				}
-				return;
-			}
-
-			logger.debug(
-			    "Starting ORM transaction on session [{}] for datasource: [{}]",
-			    ormSession,
-			    datasource.getName()
-			);
-
-			ormSession.beginTransaction();
-		} );
+		// Flush any pending pre-transaction work before the transaction boundary (Lucee compat).
+		forEachOpenSession( ormContext, ( datasource, ormSession ) -> ORMContext.flush( ormSession, "transaction commit" ) );
 	}
 
 	@InterceptionPoint
 	public void onTransactionSetSavepoint( IStruct args ) {
-		IBoxContext	context			= args.getAs( IBoxContext.class, Key.context );
-		String		savepointName	= args.getAsString( Key.savepoint );
-		ORMApp		ormApp			= ormService.getORMAppByContext( context );
-		if ( ormApp == null ) {
+		String savepointName = args.getAsString( Key.savepoint );
+		// A CHILD_*_END savepoint marks the end of a nested transaction unit; flush so the nested
+		// unit's writes are emitted on the shared connection before the parent proceeds.
+		if ( !savepointName.startsWith( "CHILD_" ) || !savepointName.endsWith( "_END" ) ) {
 			return;
 		}
-		ORMContext	ormContext						= ORMContext.getForContext( context.getParentOfType( IJDBCCapableContext.class ) );
-		boolean		isChildTransactionEndSavepoint	= savepointName.startsWith( "CHILD_" ) && savepointName.endsWith( "_END" );
-		ormApp.getDatasources().forEach( datasource -> {
-			Session ormSession = ormContext.getSession( datasource );
-
+		ORMContext ormContext = ORMContext.findForContext( args.getAs( IBoxContext.class, Key.context ) );
+		if ( ormContext == null ) {
+			return;
+		}
+		forEachOpenSession( ormContext, ( datasource, ormSession ) -> {
 			if ( logger.isDebugEnabled() ) {
 				logger.debug(
-				    "Setting ORM transaction savepoint [{}] on session [{}] for datasource [{}]",
-				    savepointName,
+				    "Flushing ORM session [{}] for datasource [{}] at child transaction savepoint [{}]",
 				    ormSession,
-				    datasource.getName()
+				    datasource.getName(),
+				    savepointName
 				);
 			}
-			if ( isChildTransactionEndSavepoint ) {
-				ormSession.flush();
-			}
+			ORMContext.flush( ormSession, "transaction commit" );
 		} );
 	}
 
 	@InterceptionPoint
 	public void onTransactionCommit( IStruct args ) {
-		IBoxContext	context	= args.getAs( IBoxContext.class, Key.context );
-
-		ORMApp		ormApp	= ormService.getORMAppByContext( context );
-		if ( ormApp == null ) {
+		ORMContext ormContext = ORMContext.findForContext( args.getAs( IBoxContext.class, Key.context ) );
+		if ( ormContext == null ) {
 			return;
 		}
-		ORMContext ormContext = ORMContext.getForContext( context.getParentOfType( IJDBCCapableContext.class ) );
-
-		ormApp.getDatasources().forEach( datasource -> {
-			Session ormSession = ormContext.getSession( datasource );
-
+		forEachOpenSession( ormContext, ( datasource, ormSession ) -> {
 			if ( logger.isDebugEnabled() ) {
 				logger.debug(
-				    "Committing ORM transaction and beginning NEW transaction on session [{}] for datasource [{}]",
+				    "Flushing ORM session [{}] for datasource [{}] on transaction commit; BoxLang owns the JDBC commit.",
 				    ormSession,
 				    datasource.getName()
 				);
 			}
-
-			ormSession.flush();
-			ormSession.getTransaction().commit();
-			ormSession.beginTransaction();
+			// Emit pending SQL on the shared transaction connection. BoxLang performs the real JDBC
+			// commit; in a single-unit nested transaction a child commit is a no-op governed by the
+			// outermost block.
+			ORMContext.flush( ormSession, "transaction commit" );
 		} );
+		// The flushed writes are part of this commit: their postCommit events fire when the transaction ends.
+		ormContext.getPostCommits().markCommitted();
 	}
 
 	@InterceptionPoint
 	public void onTransactionRollback( IStruct args ) {
-		IBoxContext	context	= args.getAs( IBoxContext.class, Key.context );
-
-		ORMApp		ormApp	= ormService.getORMAppByContext( context );
-		if ( ormApp == null ) {
+		ORMContext ormContext = ORMContext.findForContext( args.getAs( IBoxContext.class, Key.context ) );
+		if ( ormContext == null ) {
 			return;
 		}
-		ORMContext	ormContext	= ORMContext.getForContext( context.getParentOfType( IJDBCCapableContext.class ) );
-		ORMConfig	config		= ormContext.getConfig();
-
-		ormApp.getDatasources().forEach( ( datasource ) -> {
-			// FYI: Lucee's implementation actually waits until transaction END to rollback and clear the session.
-			Session ormSession = ormContext.getSession( datasource );
-
+		forEachOpenSession( ormContext, ( datasource, ormSession ) -> {
 			if ( logger.isDebugEnabled() ) {
 				logger.debug(
-				    "Rolling back ORM transaction on session [{}] for datasource [{}]",
+				    "Clearing ORM session [{}] for datasource [{}] on transaction rollback; BoxLang owns the JDBC rollback.",
 				    ormSession,
 				    datasource.getName()
 				);
 			}
-			ormSession.getTransaction().rollback();
-			if ( config.autoManageSession ) {
-				if ( logger.isDebugEnabled() ) {
-					logger.debug(
-					    "'autoManageSession' is enabled; clearing ORM session [{}] for datasource [{}] after transaction rollback.",
-					    ormSession,
-					    datasource.getName()
-					);
-				}
-				ormSession.clear();
-			}
-
-			logger.debug(
-			    "Beginning new ORM transaction on session [{}] for datasource [{}]",
-			    ormSession,
-			    datasource.getName()
-			);
-
-			ormSession.beginTransaction();
+			// BoxLang rolls back the shared connection (or a child savepoint) immediately after this event.
+			// Clearing the session is mandatory (independent of autoManageSession): it discards pending writes
+			// so they are never re-flushed at transaction end, and drops the first-level cache so the session
+			// does not retain entities whose rows were rolled back at the JDBC level.
+			ormSession.clear();
+			// Release the cache entries the rolled-back writes locked (Hibernate's after-rollback work).
+			ORMContext.completeTransaction( ormSession, false );
 		} );
+		// Rolled-back writes never get a postCommit event.
+		ormContext.getPostCommits().dropUncommitted();
 	}
 
 	@InterceptionPoint
 	public void onTransactionEnd( IStruct args ) {
-		IBoxContext	context	= args.getAs( IBoxContext.class, Key.context );
-
-		ORMApp		ormApp	= ormService.getORMAppByContext( context );
-		if ( ormApp == null ) {
+		ORMContext ormContext = ORMContext.findForContext( args.getAs( IBoxContext.class, Key.context ) );
+		if ( ormContext == null ) {
 			return;
 		}
-		ORMContext ormContext = ORMContext.getForContext( context.getParentOfType( IJDBCCapableContext.class ) );
-
-		ormApp.getDatasources().forEach( ( datasource ) -> {
-			Session	ormSession	= ormContext.getSession( datasource );
-			var		tx			= ormSession.getTransaction();
-
-			if ( !tx.isActive() ) {
-				if ( logger.isDebugEnabled() ) {
-					logger.debug(
-					    "Skipping ORM transaction end on session [{}] for datasource [{}] because Hibernate transaction is not active.",
-					    ormSession,
-					    datasource.getName()
-					);
-				}
-				return;
-			}
-
+		forEachOpenSession( ormContext, ( datasource, ormSession ) -> {
 			if ( logger.isDebugEnabled() ) {
 				logger.debug(
-				    "Ending ORM transaction on session [{}] for datasource [{}]",
+				    "Flushing ORM session [{}] for datasource [{}] at transaction end.",
 				    ormSession,
 				    datasource.getName()
 				);
 			}
+			// Final flush so any pending writes (e.g. a transaction{} with no explicit commit) are
+			// emitted before BoxLang commits at the end of the demarcation unit. If the transaction was
+			// already rolled back, the session was cleared and this is a no-op.
+			ORMContext.flush( ormSession, "transaction commit" );
+			// The transaction is over: run Hibernate's after-commit work (second-level cache updates, bulk query
+			// clean-up), which Hibernate itself never triggers because the ORM rides the BoxLang transaction.
+			ORMContext.completeTransaction( ormSession, true );
+		} );
+		// BoxLang announces the end after the JDBC commit: fire the committed writes' postCommit events.
+		ormContext.getPostCommits().fire();
+	}
 
-			ormSession.flush();
-			tx.commit();
+	/**
+	 * Run the given work on each Hibernate session the ORM context has already opened and that is still open. Sessions are
+	 * opened lazily by ORM work, so a datasource with no session has no ORM state to flush, clear or complete, and opening
+	 * one here would only cost a session per datasource on every transaction.
+	 *
+	 * @param ormContext The ORM context of the request or thread running the transaction.
+	 * @param work       The work to run, given the datasource name and its session.
+	 */
+	private static void forEachOpenSession( ORMContext ormContext, BiConsumer<Key, Session> work ) {
+		ormContext.getSessions().forEach( ( datasource, ormSession ) -> {
+			if ( ormSession.isOpen() ) {
+				work.accept( datasource, ormSession );
+			}
 		} );
 	}
 }
