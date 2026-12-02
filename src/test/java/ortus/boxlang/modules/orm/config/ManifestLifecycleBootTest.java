@@ -435,6 +435,37 @@ public class ManifestLifecycleBootTest {
 		assertThat( trustVars.getAsString( Key.of( "badge" ) ) ).isEqualTo( "A1" );
 	}
 
+	@DisplayName( "a uuid7 id is generated in an auto boot and in a trust boot from the cache" )
+	@Test
+	public void testUuid7GeneratorAutoAndTrust() throws IOException {
+		Files.writeString( modelsDir.resolve( "Ticket.bx" ),
+		    """
+		    class accessors="true" persistent="true" table="lc_tickets" {
+		    	property name="id" fieldtype="id" generator="uuid7";
+		    	property name="subject" ormType="string";
+		    }
+		    """, StandardCharsets.UTF_8 );
+		String	probe		= """
+		                      t = entityNew( "Ticket", { subject : "first" } );
+		                      entitySave( t );
+		                      ormFlush();
+		                      ormClearSession();
+		                      ticketId = t.getId();
+		                      subject  = entityLoadByPK( "Ticket", ticketId ).getSubject();
+		                      """;
+		IScope	autoVars	= runRequest( "auto", probe );
+		instance.getApplicationService().shutdownApplication( APP_NAME );
+		touchModels();
+		IScope trustVars = runRequest( "trust", probe );
+
+		for ( IScope vars : java.util.List.of( autoVars, trustVars ) ) {
+			assertThat( java.util.UUID.fromString( vars.getAsString( Key.of( "ticketId" ) ) ).version() ).isEqualTo( 7 );
+			assertThat( vars.getAsString( Key.of( "subject" ) ) ).isEqualTo( "first" );
+		}
+		// The trust boot made its own id, after the auto boot's.
+		assertThat( trustVars.getAsString( Key.of( "ticketId" ) ) ).isGreaterThan( autoVars.getAsString( Key.of( "ticketId" ) ) );
+	}
+
 	/**
 	 * Give every entity source file a newer mtime (same content), so BoxLang recompiles the classes on the next load.
 	 */
