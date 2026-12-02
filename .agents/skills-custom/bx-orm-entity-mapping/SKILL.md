@@ -236,6 +236,7 @@ Then update `EntityRecord.setEntityMeta()` to detect the annotation style and in
 | `native` | `<generic-generator class="native">` | Hibernate picks the dialect's strategy: identity (MySQL, MariaDB, SQL Server, Derby) or a sequence (PostgreSQL, Oracle). Params `sequence_name` = `hibernate_sequence` or the `sequence` annotation, `increment_size` = 1 (bx-orm 1.x compatible). See `appendNativeGenerator()` |
 | `increment` | `<generated-value generator="increment">` | |
 | `uuid`, `uuid2`, `guid` | `<generic-generator class="uuid">` | 32-char hex string id |
+| `uuid7` | `<generic-generator class="ortus.boxlang.modules.orm.hibernate.id.UuidV7Generator">` | Time-ordered UUID version 7 (RFC 9562), 36-char lowercase string id. bx-orm's own generator: the `mapping.xml` `<uuid-generator style>` has no version 7, and Hibernate's `UuidVersion7Strategy` is `@Internal`. Monotonic per JVM (12-bit sequence within a millisecond). Since 2.1.0 |
 | anything else | `<generic-generator class="...">` with its params | `sequence`, `foreign`, `select`, custom classes |
 
 Hibernate tells a new entity from an existing one by its id (and version) "unsaved value". Without one, Hibernate 7
