@@ -18,21 +18,24 @@
 package ortus.boxlang.modules.orm;
 
 import static com.google.common.truth.Truth.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import ortus.boxlang.compiler.parser.BoxSourceType;
 import ortus.boxlang.runtime.scopes.Key;
+import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
 import tools.BaseORMTest;
 
 /**
- * BLMODULES-335: HQL that compares a boolean property with {@code 1} / {@code 0} written as a literal. Hibernate 5
- * accepted it; Hibernate 7 rejects it as a type mismatch, while the same value passed as a parameter works.
+ * BLMODULES-335 and BLMODULES-336: HQL that compares a boolean property with {@code 1} / {@code 0}, or a to-one
+ * association with an id, written as a literal. Hibernate 5 accepted both; Hibernate 7 rejects them as type mismatches,
+ * while the same values passed as parameters work.
  * <p>
  * Each test writes its rows in a transaction and rolls it back, so nothing is left in the database.
  */
-@DisplayName( "HQL compares booleans with integer literals" )
+@DisplayName( "HQL compares booleans and to-one associations with integer literals" )
 public class HQLLiteralComparisonTest extends BaseORMTest {
 
 	/** Seeds two blogs with one post each: a released post in Alpha and a draft in Beta. */
@@ -79,12 +82,25 @@ public class HQLLiteralComparisonTest extends BaseORMTest {
 		assertThat( var( "bare" ) ).isEqualTo( "Live" );
 	}
 
+	@DisplayName( "BLMODULES-336: a many-to-one compared with an id literal" )
+	@Test
+	public void testToOneLiterals() {
+		run( """
+		     eq      = titles( "SELECT p.Title FROM GxPost p WHERE p.BlogRef = #a#" );
+		     ne      = titles( "SELECT p.Title FROM GxPost p WHERE p.BlogRef <> #a#" );
+		     flipped = titles( "SELECT p.Title FROM GxPost p WHERE #b# = p.BlogRef" );
+		     """ );
+		assertThat( var( "eq" ) ).isEqualTo( "Live" );
+		assertThat( var( "ne" ) ).isEqualTo( "Draft" );
+		assertThat( var( "flipped" ) ).isEqualTo( "Draft" );
+	}
+
 	@DisplayName( "literals mixed with named and positional parameters" )
 	@Test
 	public void testWithParameters() {
 		run( """
 		     named      = titles( "SELECT p.Title FROM GxPost p WHERE p.Released = 1 AND p.Title = :t", { t : "Live" } );
-		     positional = titles( "SELECT p.Title FROM GxPost p WHERE p.Released = 0 AND p.Title = ?1", [ "Draft" ] );
+		     positional = titles( "SELECT p.Title FROM GxPost p WHERE p.BlogRef = #b# AND p.Title = ?1", [ "Draft" ] );
 		     """ );
 		assertThat( var( "named" ) ).isEqualTo( "Live" );
 		assertThat( var( "positional" ) ).isEqualTo( "Draft" );
@@ -99,7 +115,7 @@ public class HQLLiteralComparisonTest extends BaseORMTest {
 		assertThat( var( "result" ) ).isEqualTo( "Live" );
 	}
 
-	@DisplayName( "a dbtype=hql query with a boolean literal" )
+	@DisplayName( "a dbtype=hql query with the literal forms" )
 	@Test
 	public void testCFQuery() {
 		// @formatter:off
@@ -111,7 +127,7 @@ public class HQLLiteralComparisonTest extends BaseORMTest {
 			<cfset live.setBlogRef( alpha )>
 			<cfset entitySave( live )>
 			<cfquery name="result" dbtype="hql">
-				SELECT p.Title FROM GxPost p WHERE p.Released = 1
+				SELECT p.Title FROM GxPost p WHERE p.Released = 1 AND p.BlogRef = #alpha.getBlogId()#
 			</cfquery>
 			<cftransaction action="rollback" />
 		</cftransaction>
@@ -119,5 +135,12 @@ public class HQLLiteralComparisonTest extends BaseORMTest {
 		// @formatter:on
 		assertThat( variables.getAsArray( result ).size() ).isEqualTo( 1 );
 		assertThat( variables.getAsArray( result ).get( 0 ) ).isEqualTo( "Live" );
+	}
+
+	@DisplayName( "a mismatch that is not an integer literal still fails" )
+	@Test
+	public void testOtherMismatchStillFails() {
+		assertThrows( BoxRuntimeException.class,
+		    () -> instance.executeSource( "ormExecuteQuery( \"FROM GxPost p WHERE p.BlogRef = 'Alpha'\" );", context ) );
 	}
 }

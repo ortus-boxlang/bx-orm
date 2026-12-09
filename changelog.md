@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - [BLMODULES-335](https://ortussolutions.atlassian.net/browse/BLMODULES-335) HQL comparing a boolean property with `1` or `0` (`where p.released = 1`) failed with `Cannot compare left expression of type 'java.lang.Boolean' with right expression of type 'java.lang.Integer'`. When a query fails that way, the integer literals compared with `=`, `<>` or `!=` are bound as parameters and the query runs again, so `1` and `0` mean true and false. Valid HQL compiles exactly as written. Applies to `ormExecuteQuery()` and `dbtype="hql"` queries.
 
+- [BLMODULES-336](https://ortussolutions.atlassian.net/browse/BLMODULES-336) HQL comparing a many-to-one with an id literal (`where p.blog = 5`) failed the same way. The id is now bound as a parameter and resolved to the related entity, as a parameter value already was.
+
 - [BLMODULES-337](https://ortussolutions.atlassian.net/browse/BLMODULES-337) The `maxResults` and `offset` options of `ormExecuteQuery()`, `entityLoad()` and `dbtype="hql"` queries (`ormoptions`) failed with a `ClassCastException` for any value that was not a Java integer: a computed BoxLang number (`9*1`) or a numeric string (`"10"`). They now accept any value that casts to an integer.
 
 ## [2.0.0] - 2026-12-01
