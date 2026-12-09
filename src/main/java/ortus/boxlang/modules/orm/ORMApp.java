@@ -1230,17 +1230,13 @@ public class ORMApp {
 		if ( BooleanCaster.cast( options.getOrDefault( ORMKeys.readOnly, false ) ) ) {
 			query.setReadOnly( true );
 		}
-		if ( options.containsKey( ORMKeys.maxResults ) ) {
-			Integer maxResults = options.getAsInteger( ORMKeys.maxResults );
-			if ( maxResults != null ) {
-				query.setMaxResults( maxResults );
-			}
+		Integer maxResults = HQLQuery.intOption( options, ORMKeys.maxResults );
+		if ( maxResults != null ) {
+			query.setMaxResults( maxResults );
 		}
-		if ( options.containsKey( Key.offset ) ) {
-			Integer offset = options.getAsInteger( Key.offset );
-			if ( offset != null && offset > 0 ) {
-				query.setFirstResult( offset );
-			}
+		Integer offset = HQLQuery.intOption( options, Key.offset );
+		if ( offset != null && offset > 0 ) {
+			query.setFirstResult( offset );
 		}
 	}
 

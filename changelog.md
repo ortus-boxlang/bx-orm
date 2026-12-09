@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `generator="uuid7"`: time-ordered UUID version 7 ids (RFC 9562), stored as a 36-character lowercase string (`019ad3c4-7b2e-7c41-9f3a-5e8d2b6a1c07`) and assigned on insert like `generator="uuid"`. The ids increase in creation order, even within the same millisecond, so they sort by age and keep primary-key indexes compact. Example: `property name="id" fieldtype="id" generator="uuid7";`
 
+### 🐛 Fixed
+
+- [BLMODULES-337](https://ortussolutions.atlassian.net/browse/BLMODULES-337) The `maxResults` and `offset` options of `ormExecuteQuery()`, `entityLoad()` and `dbtype="hql"` queries (`ormoptions`) failed with a `ClassCastException` for any value that was not a Java integer: a computed BoxLang number (`9*1`) or a numeric string (`"10"`). They now accept any value that casts to an integer.
+
 ## [2.0.0] - 2026-12-01
 
 ### ❌ Removed

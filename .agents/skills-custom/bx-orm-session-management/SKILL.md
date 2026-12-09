@@ -337,6 +337,8 @@ public class HQLQuery {
 }
 ```
 
+Query options: `maxResults` / `offset` go through `HQLQuery.intOption` (`IntegerCaster`) in `HQLQuery.prepare()` and `ORMApp.applyFilterOptions()`, so BoxLang numbers (`9*1`) and numeric strings work.
+
 ## File Locations
 
 ```

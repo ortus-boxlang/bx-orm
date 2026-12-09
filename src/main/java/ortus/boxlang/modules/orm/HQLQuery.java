@@ -36,6 +36,7 @@ import ortus.boxlang.runtime.context.IJDBCCapableContext;
 import ortus.boxlang.runtime.dynamic.casters.ArrayCaster;
 import ortus.boxlang.runtime.dynamic.casters.BooleanCaster;
 import ortus.boxlang.runtime.dynamic.casters.CastAttempt;
+import ortus.boxlang.runtime.dynamic.casters.IntegerCaster;
 import ortus.boxlang.runtime.dynamic.casters.StructCaster;
 import ortus.boxlang.runtime.jdbc.QueryParameter;
 import ortus.boxlang.runtime.scopes.Key;
@@ -559,11 +560,13 @@ public class HQLQuery {
 		// This prevents returning duplicate instances of entities already in the session
 		hqlQuery.setCacheMode( org.hibernate.CacheMode.NORMAL );
 
-		if ( this.options.containsKey( Key.offset ) ) {
-			hqlQuery.setFirstResult( this.options.getAsInteger( Key.offset ) );
+		Integer offset = intOption( this.options, Key.offset );
+		if ( offset != null ) {
+			hqlQuery.setFirstResult( offset );
 		}
-		if ( this.options.containsKey( ORMKeys.maxResults ) ) {
-			hqlQuery.setMaxResults( this.options.getAsInteger( ORMKeys.maxResults ) );
+		Integer maxResults = intOption( this.options, ORMKeys.maxResults );
+		if ( maxResults != null ) {
+			hqlQuery.setMaxResults( maxResults );
 		}
 		if ( this.options.containsKey( ORMKeys.readOnly ) ) {
 			hqlQuery.setReadOnly( BooleanCaster.cast( this.options.get( ORMKeys.readOnly ) ) );
@@ -654,6 +657,21 @@ public class HQLQuery {
 		return hql.replaceAll( EQUALS_TRUE, TRUE )
 		    .replaceAll( EQUALS_FALSE, FALSE );
 
+	}
+
+	/**
+	 * Read a whole-number query option ({@code maxResults}, {@code offset}) with BoxLang's integer caster, so the result
+	 * of arithmetic (a {@code BigDecimal}) or a numeric string such as a form value works, not only a Java
+	 * {@code Integer}.
+	 *
+	 * @param options The query options.
+	 * @param key     The option.
+	 *
+	 * @return The option as an Integer, or null when it is absent or null.
+	 */
+	static Integer intOption( IStruct options, Key key ) {
+		Object value = options.get( key );
+		return value == null ? null : IntegerCaster.cast( value );
 	}
 
 	/**
