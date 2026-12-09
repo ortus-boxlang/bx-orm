@@ -337,6 +337,12 @@ public class HQLQuery {
 }
 ```
 
+How `prepare()` compiles user HQL (`ormExecuteQuery`, `dbtype="hql"`), in order:
+
+1. Named and positional params are rewritten to `?1..?n` (`this.hql`).
+2. `HQLCaseResolver.compile` corrects the case of entity and property names when Hibernate cannot resolve them (cached in `ORMApp.correctedHQL`).
+3. If Hibernate rejects an integer literal compared with a boolean or an association ("Cannot compare left expression of type 'X' with right expression of type 'java.lang.Integer'"), `HQLLiteralBinder` replaces the literals compared with `=`, `<>` or `!=` by `?n+1..` and compiles again; the rewrite is cached in `ORMApp.literalRewrites` and its values are bound after the user params, through `resolveBindValue` (so an id becomes the related entity). Valid HQL is never rewritten.
+
 Query options: `maxResults` / `offset` go through `HQLQuery.intOption` (`IntegerCaster`) in `HQLQuery.prepare()` and `ORMApp.applyFilterOptions()`, so BoxLang numbers (`9*1`) and numeric strings work.
 
 Filter-built HQL (`entityLoad` with a filter struct or sort order, `entityLoadByExample`) maps BoxLang property names to Hibernate attribute names with `ORMApp.attributeName` (exact match first, then ignoring case): the facade's attribute for `BlogName` is `blogName`.

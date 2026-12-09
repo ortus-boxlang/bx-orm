@@ -53,20 +53,22 @@ import ortus.boxlang.runtime.types.Struct;
  */
 public class HQLQuery {
 
-	private Key						datasource;
-	private Session					session;
-	private ORMApp					ormApp;
-	private IBoxContext				context;
-	private ORMContext				ormContext;
+	private Key							datasource;
+	private Session						session;
+	private ORMApp						ormApp;
+	private IBoxContext					context;
+	private ORMContext					ormContext;
 
-	private List<QueryParameter>	parameters;
-	private int						parameterCount;
-	private IStruct					options;
-	private String					hql;
-	private List<String>			HQLWithParamTokens	= new ArrayList<>();
+	private List<QueryParameter>		parameters;
+	private int							parameterCount;
+	private IStruct						options;
+	private String						hql;
+	private List<String>				HQLWithParamTokens	= new ArrayList<>();
+	/** The integer literals bound as parameters when the HQL compiles only that way (see {@link HQLLiteralBinder}). */
+	private HQLLiteralBinder.Rewrite	literals;
 
-	private static final String		UPDATE_PREFIX		= "UPDATE";
-	private static final String		DELETE_PREFIX		= "DELETE";
+	private static final String			UPDATE_PREFIX		= "UPDATE";
+	private static final String			DELETE_PREFIX		= "DELETE";
 
 	public HQLQuery( IBoxContext context, String hql, Object bindings, IStruct options ) {
 		this.options		= options;
@@ -549,8 +551,11 @@ public class HQLQuery {
 			ormContext.flushForQuery( session );
 		}
 
-		// HQL names entities and properties in any case, as BoxLang does.
-		org.hibernate.query.Query<?> hqlQuery = HQLCaseResolver.compile( ormApp, session, this.hql, h -> session.createQuery( h ) );
+		// HQL names entities and properties in any case, as BoxLang does, and compares integer literals with booleans and
+		// associations, as Hibernate 5 allowed.
+		this.literals = ormApp.literalRewrite( this.hql );
+		final org.hibernate.query.Query<?>	hqlQuery	= this.literals != null ? compile( this.literals.hql() ) : compileAsWritten();
+		final HQLLiteralBinder.Rewrite		literals	= this.literals;
 
 		if ( !ormContext.getConfig().autoManageSession ) {
 			hqlQuery.setHibernateFlushMode( org.hibernate.FlushMode.MANUAL );
@@ -586,7 +591,7 @@ public class HQLQuery {
 			hints.forEach( ( name, value ) -> hqlQuery.setHint( name.getName(), value ) );
 		}
 
-		if ( this.parameters != null ) {
+		if ( ( this.parameters != null && !this.parameters.isEmpty() ) || literals != null ) {
 			// Map each 1-based positional parameter to the entity name it targets, when it targets an association.
 			// bx-orm is the ORM abstraction: Hibernate 5 let callers pass a primary key or an entity for an association
 			// parameter, so we resolve those to the managed entity Hibernate 7 now requires. Non-association params are
@@ -619,8 +624,53 @@ public class HQLQuery {
 					parameterIndex++;
 				}
 			}
+			if ( literals != null ) {
+				for ( int i = 0; i < literals.values().size(); i++ ) {
+					int position = literals.firstIndex() + i;
+					hqlQuery.setParameter( position, resolveBindValue( position, literals.values().get( i ), entityParams ) );
+				}
+			}
 		}
 		return hqlQuery;
+	}
+
+	/**
+	 * Compile HQL in this query's session, correcting the case of entity and property names.
+	 *
+	 * @param hql The HQL to compile.
+	 *
+	 * @return The compiled query.
+	 */
+	private org.hibernate.query.Query<?> compile( String hql ) {
+		return HQLCaseResolver.compile( ormApp, session, hql, h -> session.createQuery( h ) );
+	}
+
+	/**
+	 * Compile the HQL as written; when Hibernate rejects an integer literal compared with a boolean or an association,
+	 * compile it again with those literals bound as parameters and remember the rewrite in the ORM application.
+	 *
+	 * @return The compiled query.
+	 */
+	private org.hibernate.query.Query<?> compileAsWritten() {
+		try {
+			return compile( this.hql );
+		} catch ( RuntimeException e ) {
+			HQLLiteralBinder.Rewrite literals = HQLLiteralBinder.isLiteralMismatch( e ) ? HQLLiteralBinder.rewrite( this.hql ) : null;
+			if ( literals == null ) {
+				throw e;
+			}
+			org.hibernate.query.Query<?> query;
+			try {
+				query = compile( literals.hql() );
+			} catch ( RuntimeException retry ) {
+				// The rewrite did not help: report the error for the HQL as written.
+				e.addSuppressed( retry );
+				throw e;
+			}
+			ormApp.rememberLiteralRewrite( this.hql, literals );
+			this.literals = literals;
+			return query;
+		}
 	}
 
 	/**

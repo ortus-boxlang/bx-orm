@@ -494,6 +494,33 @@ public class ORMApp {
 		}
 	}
 
+	/** HQL as written, to the same HQL with its compared integer literals bound as parameters (see {@link HQLLiteralBinder}). */
+	private final Map<String, HQLLiteralBinder.Rewrite> literalRewrites = new ConcurrentHashMap<>();
+
+	/**
+	 * The literal rewrite found before for an HQL string, so later runs compile the rewritten HQL directly.
+	 *
+	 * @param hql The HQL as written (parameters numbered).
+	 *
+	 * @return The rewrite, or null when the HQL compiles as written.
+	 */
+	HQLLiteralBinder.Rewrite literalRewrite( String hql ) {
+		return literalRewrites.get( hql );
+	}
+
+	/**
+	 * Remember that an HQL string compiles only with its compared integer literals bound as parameters. Kept like the
+	 * case corrections, up to {@value #CORRECTED_HQL_LIMIT} entries.
+	 *
+	 * @param hql     The HQL as written (parameters numbered).
+	 * @param rewrite The rewrite that compiles.
+	 */
+	void rememberLiteralRewrite( String hql, HQLLiteralBinder.Rewrite rewrite ) {
+		if ( literalRewrites.size() < CORRECTED_HQL_LIMIT ) {
+			literalRewrites.put( hql, rewrite );
+		}
+	}
+
 	/** Metadata structs for {@code entityGetMetadata()}, built once per entity and kept for this application's life. */
 	private final Map<String, IStruct> metadataCache = new ConcurrentHashMap<>();
 
