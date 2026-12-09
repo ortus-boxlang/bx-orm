@@ -286,7 +286,7 @@ src/main/java/ortus/boxlang/modules/orm/config/
 ## Best Practices
 
 1. **Use `ORMKeys` constants exclusively** — never use string literals for ORM metadata keys; it prevents typos and makes refactoring safe.
-2. **`Dialect` auto-detection is preferred** — ORMConfig attempts to detect the Hibernate dialect from the JDBC driver; only set explicitly when auto-detection fails.
+2. **`Dialect` auto-detection is preferred** — with no `dialect`, Hibernate detects it from the connection's JDBC metadata. Before boot, `config/DatabaseDetection` (called from `SessionFactoryBuilder.buildConfiguration()`) checks the connection once: when the MySQL driver reports a MariaDB server, or `DatabaseMetaData.getSQLKeywords()` fails (MySQL Connector/J on MariaDB reads a MySQL-only column), it sets `jakarta.persistence.database-product-name`, the version settings and `hibernate.boot.allow_jdbc_metadata_access=disallow`, so Hibernate picks the dialect from those. Every other database is left to Hibernate. Only set `dialect` explicitly when auto-detection fails.
 3. **`ddl` values mirror Hibernate's `hbm2ddl.auto`** — `none`, `update`, `create`, `create-drop`, `validate`. Use `update` in development and `validate` in production.
 4. **Connection provider is singleton per datasource** — it's created once and reused for all sessions on that datasource; don't hold per-session state.
 5. **`cacheProvider` defaults to `BoxCacheProvider`** — this uses BoxLang's internal cache service; custom providers must implement `ICacheProvider`.

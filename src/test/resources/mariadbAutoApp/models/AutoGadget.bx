@@ -1,0 +1,9 @@
+/**
+ * BLMODULES-338: an entity for the MariaDB dialect auto-detection test.
+ */
+class persistent="true" table="auto_gadgets" {
+
+	property name="id" fieldtype="id" generator="native";
+	property name="name" ormtype="string";
+
+}
