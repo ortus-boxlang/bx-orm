@@ -494,6 +494,33 @@ public class ORMApp {
 		}
 	}
 
+	/** HQL as written, to the same HQL with its compared integer literals bound as parameters (see {@link HQLLiteralBinder}). */
+	private final Map<String, HQLLiteralBinder.Rewrite> literalRewrites = new ConcurrentHashMap<>();
+
+	/**
+	 * The literal rewrite found before for an HQL string, so later runs compile the rewritten HQL directly.
+	 *
+	 * @param hql The HQL as written (parameters numbered).
+	 *
+	 * @return The rewrite, or null when the HQL compiles as written.
+	 */
+	HQLLiteralBinder.Rewrite literalRewrite( String hql ) {
+		return literalRewrites.get( hql );
+	}
+
+	/**
+	 * Remember that an HQL string compiles only with its compared integer literals bound as parameters. Kept like the
+	 * case corrections, up to {@value #CORRECTED_HQL_LIMIT} entries.
+	 *
+	 * @param hql     The HQL as written (parameters numbered).
+	 * @param rewrite The rewrite that compiles.
+	 */
+	void rememberLiteralRewrite( String hql, HQLLiteralBinder.Rewrite rewrite ) {
+		if ( literalRewrites.size() < CORRECTED_HQL_LIMIT ) {
+			literalRewrites.put( hql, rewrite );
+		}
+	}
+
 	/** Metadata structs for {@code entityGetMetadata()}, built once per entity and kept for this application's life. */
 	private final Map<String, IStruct> metadataCache = new ConcurrentHashMap<>();
 
@@ -1066,12 +1093,13 @@ public class ORMApp {
 				if ( index > 0 ) {
 					hql.append( " and" );
 				}
+				String attribute = attributeName( session, entityRecord.getEntityName(), propertyName );
 				if ( propertyValue != null ) {
 					String paramName = "p" + index;
-					hql.append( " e." ).append( propertyName ).append( " = :" ).append( paramName );
+					hql.append( " e." ).append( attribute ).append( " = :" ).append( paramName );
 					params.put( paramName, propertyValue );
 				} else {
-					hql.append( " e." ).append( propertyName ).append( " is null" );
+					hql.append( " e." ).append( attribute ).append( " is null" );
 				}
 				index++;
 			}
@@ -1102,7 +1130,8 @@ public class ORMApp {
 				// number or date is an error on some databases).
 				boolean	ignoreCase	= BooleanCaster.cast( options.getOrDefault( Key.of( "ignorecase" ), false ) )
 				    && isTextProperty( entityRecord, orderProp );
-				String	sortExpr	= ignoreCase ? "lower(e." + orderProp + ")" : "e." + orderProp;
+				String	attribute	= attributeName( session, entityRecord.getEntityName(), orderProp );
+				String	sortExpr	= ignoreCase ? "lower(e." + attribute + ")" : "e." + attribute;
 				orderClauses.add( sortExpr + ( order.getAsBoolean( ORMKeys.ascending ) ? " asc" : " desc" ) );
 			} );
 			if ( !orderClauses.isEmpty() ) {
@@ -1126,6 +1155,35 @@ public class ORMApp {
 		} );
 
 		return query;
+	}
+
+	/**
+	 * The name Hibernate registered for an entity property, to write into HQL.
+	 * <p>
+	 * Entities are mapped to generated facade classes whose attributes Hibernate finds by JavaBean introspection, which
+	 * decapitalizes a leading capital: a property declared {@code BlogName} is the attribute {@code blogName}, while
+	 * {@code SName} stays {@code SName}. Hand-written HQL is corrected by {@link HQLCaseResolver}; HQL the module builds
+	 * from property names (entityLoad filters and sort orders, entityLoadByExample) uses this instead. An exact match
+	 * wins over a match ignoring case.
+	 *
+	 * @param session    The session (for the metamodel).
+	 * @param entityName The entity name.
+	 * @param property   The property name as declared or written.
+	 *
+	 * @return The attribute name, or the property name when the entity has no such attribute.
+	 */
+	public static String attributeName( Session session, String entityName, String property ) {
+		String match = property;
+		for ( jakarta.persistence.metamodel.Attribute<?, ?> attribute : session.getSessionFactory().getMetamodel().entity( entityName )
+		    .getAttributes() ) {
+			if ( attribute.getName().equals( property ) ) {
+				return property;
+			}
+			if ( attribute.getName().equalsIgnoreCase( property ) ) {
+				match = attribute.getName();
+			}
+		}
+		return match;
 	}
 
 	/**
@@ -1230,17 +1288,13 @@ public class ORMApp {
 		if ( BooleanCaster.cast( options.getOrDefault( ORMKeys.readOnly, false ) ) ) {
 			query.setReadOnly( true );
 		}
-		if ( options.containsKey( ORMKeys.maxResults ) ) {
-			Integer maxResults = options.getAsInteger( ORMKeys.maxResults );
-			if ( maxResults != null ) {
-				query.setMaxResults( maxResults );
-			}
+		Integer maxResults = HQLQuery.intOption( options, ORMKeys.maxResults );
+		if ( maxResults != null ) {
+			query.setMaxResults( maxResults );
 		}
-		if ( options.containsKey( Key.offset ) ) {
-			Integer offset = options.getAsInteger( Key.offset );
-			if ( offset != null && offset > 0 ) {
-				query.setFirstResult( offset );
-			}
+		Integer offset = HQLQuery.intOption( options, Key.offset );
+		if ( offset != null && offset > 0 ) {
+			query.setFirstResult( offset );
 		}
 	}
 
