@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 🐛 Fixed
 
+- [BLMODULES-334](https://ortussolutions.atlassian.net/browse/BLMODULES-334) `entityLoad()` with a filter struct, its `sortOrder`, and `entityLoadByExample()` failed with `Could not resolve attribute` for properties named in PascalCase (`entityLoad( "Blog", { BlogName : "Gregory's Blog" } )`, `"BlogName desc"`). Property names are now matched to the entity's properties ignoring case, as in hand-written HQL.
+
 - [BLMODULES-337](https://ortussolutions.atlassian.net/browse/BLMODULES-337) The `maxResults` and `offset` options of `ormExecuteQuery()`, `entityLoad()` and `dbtype="hql"` queries (`ormoptions`) failed with a `ClassCastException` for any value that was not a Java integer: a computed BoxLang number (`9*1`) or a numeric string (`"10"`). They now accept any value that casts to an integer.
 
 ## [2.0.0] - 2026-12-01
