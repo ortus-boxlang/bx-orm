@@ -18,9 +18,12 @@
 package ortus.boxlang.modules.orm;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
@@ -1130,6 +1133,9 @@ public class ORMApp {
 		return query;
 	}
 
+	/** Per entity name: each property name, as declared and lowercased, to the attribute name Hibernate registered. */
+	private final Map<String, Map<String, String>> attributeNames = new ConcurrentHashMap<>();
+
 	/**
 	 * The name Hibernate registered for an entity property, to write into HQL.
 	 * <p>
@@ -1138,25 +1144,45 @@ public class ORMApp {
 	 * {@code SName} stays {@code SName}. Hand-written HQL is corrected by {@link HQLCaseResolver}; HQL the module builds
 	 * from property names (entityLoad filters and sort orders, entityLoadByExample) uses this instead. An exact match
 	 * wins over a match ignoring case.
+	 * <p>
+	 * The names are read from the metamodel once per entity and kept for this application's life (the metamodel does not
+	 * change; an {@code ormReload()} starts a new application), so each call is at most two map lookups.
 	 *
-	 * @param session    The session (for the metamodel).
+	 * @param session    The session (for the metamodel, the first time an entity is looked up).
 	 * @param entityName The entity name.
 	 * @param property   The property name as declared or written.
 	 *
 	 * @return The attribute name, or the property name when the entity has no such attribute.
 	 */
-	public static String attributeName( Session session, String entityName, String property ) {
-		String match = property;
-		for ( jakarta.persistence.metamodel.Attribute<?, ?> attribute : session.getSessionFactory().getMetamodel().entity( entityName )
-		    .getAttributes() ) {
-			if ( attribute.getName().equals( property ) ) {
-				return property;
-			}
-			if ( attribute.getName().equalsIgnoreCase( property ) ) {
-				match = attribute.getName();
-			}
+	public String attributeName( Session session, String entityName, String property ) {
+		Map<String, String>	names		= attributeNames.computeIfAbsent( entityName, name -> readAttributeNames( session, name ) );
+		String				attribute	= names.get( property );
+		if ( attribute == null ) {
+			attribute = names.get( property.toLowerCase( Locale.ROOT ) );
 		}
-		return match;
+		return attribute == null ? property : attribute;
+	}
+
+	/**
+	 * Read an entity's attribute names from the metamodel, keyed by the name itself and by its lowercase form. An exact
+	 * name always maps to itself, even when another attribute's lowercase form is the same.
+	 *
+	 * @param session    The session (for the metamodel).
+	 * @param entityName The entity name.
+	 *
+	 * @return The attribute names by exact and lowercase name; unmodifiable.
+	 */
+	private static Map<String, String> readAttributeNames( Session session, String entityName ) {
+		Set<? extends jakarta.persistence.metamodel.Attribute<?, ?>>	attributes	= session.getSessionFactory().getMetamodel()
+		    .entity( entityName ).getAttributes();
+		Map<String, String>												names		= new HashMap<>();
+		for ( jakarta.persistence.metamodel.Attribute<?, ?> attribute : attributes ) {
+			names.putIfAbsent( attribute.getName().toLowerCase( Locale.ROOT ), attribute.getName() );
+		}
+		for ( jakarta.persistence.metamodel.Attribute<?, ?> attribute : attributes ) {
+			names.put( attribute.getName(), attribute.getName() );
+		}
+		return Collections.unmodifiableMap( names );
 	}
 
 	/**
