@@ -68,6 +68,17 @@ public class HQLQuery {
 	private static final String		UPDATE_PREFIX		= "UPDATE";
 	private static final String		DELETE_PREFIX		= "DELETE";
 
+	/**
+	 * Create a query from HQL and its bindings, ready to run in the Hibernate session of the query's datasource.
+	 *
+	 * @param context  The BoxLang context the query runs in.
+	 * @param hql      The HQL to run, with named ({@code :name}) or positional ({@code ?}, {@code ?1}) parameters.
+	 * @param bindings The parameter values: a struct for named parameters, an array for positional parameters, an array of
+	 *                 {@code { name, value }} structs, or null for none.
+	 * @param options  The query options, such as {@code datasource}, {@code maxResults} and {@code offset}.
+	 *
+	 * @throws ortus.boxlang.modules.orm.errors.ORMException When the bindings are invalid or do not match the parameters in the HQL.
+	 */
 	public HQLQuery( IBoxContext context, String hql, Object bindings, IStruct options ) {
 		this.options		= options;
 		this.context		= context.getParentOfType( IJDBCCapableContext.class );
@@ -122,6 +133,18 @@ public class HQLQuery {
 		return this.session;
 	}
 
+	/**
+	 * Turn the bindings given to the query into a list of query parameters. A struct is a set of named parameters, an array of
+	 * values is a set of positional parameters, and an array in which every item is a {@code { name, value }} struct is treated
+	 * as named parameters.
+	 *
+	 * @param bindings The bindings: a struct, an array, or null for none.
+	 *
+	 * @return The parameters, empty when there are no bindings.
+	 *
+	 * @throws ortus.boxlang.modules.orm.errors.ORMException When the bindings are neither a struct nor an array, or an array
+	 *                                                       mixes named structs with unnamed values.
+	 */
 	private List<QueryParameter> processBindings( Object bindings ) {
 		if ( bindings == null ) {
 			return new ArrayList<>();
@@ -187,15 +210,20 @@ public class HQLQuery {
 	}
 
 	/**
-	 * Process a struct of named query bindings into a list of
+	 * Process named or positional query bindings into a list of
 	 * {@link QueryParameter} instances.
 	 * <p>
-	 * Also performs SQL string replacement to convert named parameters to
-	 * positional placeholders.
+	 * Also performs HQL string replacement to convert named parameters to
+	 * numbered positional placeholders.
 	 *
-	 * @param sql        The SQL string to execute
-	 * @param parameters An `IStruct` of `String` `name` to either an `Object`
-	 *                   `value` or a `queryparam` `IStruct`.
+	 * @param positionalParameters The values of the positional ({@code ?}) parameters, in order, or null when the parameters are named.
+	 * @param namedParameters      A struct of parameter name to either a value or a {@code queryparam} struct, or null when the
+	 *                             parameters are positional.
+	 *
+	 * @return The parameters, in the order the HQL uses them.
+	 *
+	 * @throws ortus.boxlang.modules.orm.errors.ORMException When the HQL uses a parameter that has no value, or uses more
+	 *                                                       positional parameters than there are values.
 	 */
 	@SuppressWarnings( { "null", "unchecked" } )
 	private List<QueryParameter> buildParameterList( Array positionalParameters, IStruct namedParameters ) {

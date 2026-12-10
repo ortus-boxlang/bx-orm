@@ -44,6 +44,9 @@ import ortus.boxlang.runtime.types.exceptions.BoxRuntimeException;
 @BoxBIF
 public class EntityLoadByExample extends BaseORMBIF {
 
+	/**
+	 * Declare the arguments: the sample entity, and whether to return a single result.
+	 */
 	public EntityLoadByExample() {
 		super();
 		declaredArguments = new Argument[] {
@@ -52,16 +55,6 @@ public class EntityLoadByExample extends BaseORMBIF {
 		};
 	}
 
-	/**
-	 * Load entities matching an example entity.
-	 *
-	 * @param context   The context in which the BIF is being invoked.
-	 * @param arguments Argument scope for the BIF.
-	 * 
-	 * @argument.sampleEntity Instance of an ORM entity to use as an example for the query.
-	 * 
-	 * @argument.unique Whether to return a single unique result (true) or an array of results (false).
-	 */
 	/**
 	 * Whether a property should be excluded from a query-by-example predicate. Ids, the version, and associations are
 	 * excluded: example queries match on regular property values, and Hibernate 7 rejects an entity/PK value bound as a
@@ -84,6 +77,19 @@ public class EntityLoadByExample extends BaseORMBIF {
 		return entityMeta.getIdProperties().stream().anyMatch( id -> id.getName().equals( property.getName() ) );
 	}
 
+	/**
+	 * Load entities matching an example entity: every non-null simple property of the sample becomes an equality predicate.
+	 * Ids, the version and associations are skipped.
+	 *
+	 * @param context   The context in which the BIF is being invoked.
+	 * @param arguments Argument scope for the BIF.
+	 *
+	 * @argument.sampleEntity Instance of an ORM entity to use as an example for the query.
+	 *
+	 * @argument.unique Whether to return a single unique result (true) or an array of results (false).
+	 *
+	 * @return An array of the matching entities, or with {@code unique} the first match, or null when there is none.
+	 */
 	@SuppressWarnings( { "deprecation", "unchecked" } )
 	public Object _invoke( IBoxContext context, ArgumentsScope arguments ) {
 		IBoxContext			jdbcBoxContext	= context.getParentOfType( IJDBCCapableContext.class );
