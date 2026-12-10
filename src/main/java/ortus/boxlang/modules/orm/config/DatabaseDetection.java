@@ -56,6 +56,9 @@ public final class DatabaseDetection {
 	record Database( String name, String version, int major, int minor ) {
 	}
 
+	/**
+	 * Not instantiable: every method is static.
+	 */
 	private DatabaseDetection() {
 	}
 
@@ -136,6 +139,14 @@ public final class DatabaseDetection {
 		}
 	}
 
+	/**
+	 * Whether a setting has a value on the configuration, ignoring blank values.
+	 *
+	 * @param configuration The Hibernate configuration.
+	 * @param setting       The setting name, such as {@link AvailableSettings#DIALECT}.
+	 *
+	 * @return True when the setting is present and not blank.
+	 */
 	private static boolean isSet( Configuration configuration, String setting ) {
 		String value = configuration.getProperty( setting );
 		return value != null && !value.isBlank();

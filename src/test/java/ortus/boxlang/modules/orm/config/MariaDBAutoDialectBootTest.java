@@ -55,6 +55,9 @@ public class MariaDBAutoDialectBootTest {
 	private RequestBoxContext	context;
 	private IScope				variables;
 
+	/**
+	 * Load the bx-mysql driver and the ORM module, then start the test application that sets no dialect.
+	 */
 	@BeforeAll
 	public void setUp() {
 		instance = BoxRuntime.getInstance( false );
@@ -68,6 +71,12 @@ public class MariaDBAutoDialectBootTest {
 		variables = context.getScopeNearby( VariablesScope.name );
 	}
 
+	/**
+	 * Register and activate a module from a directory, unless it is already loaded.
+	 *
+	 * @param name The module name.
+	 * @param path The module directory.
+	 */
 	private void load( Key name, String path ) {
 		if ( !this.instance.getModuleService().hasModule( name ) ) {
 			ModuleRecord moduleRecord = new ModuleRecord( Paths.get( path ).toAbsolutePath().toString() );
@@ -79,6 +88,9 @@ public class MariaDBAutoDialectBootTest {
 		}
 	}
 
+	/**
+	 * End the request and shut down the test application.
+	 */
 	@AfterAll
 	public void teardown() {
 		if ( context != null ) {
@@ -89,6 +101,9 @@ public class MariaDBAutoDialectBootTest {
 		instance.getApplicationService().shutdownApplication( APP_NAME );
 	}
 
+	/**
+	 * The application boots with the MariaDB dialect, and an entity saved in a transaction can be queried back.
+	 */
 	@DisplayName( "It boots on MariaDB through the MySQL driver with no dialect, using the MariaDB dialect" )
 	@Test
 	public void testAutoDialect() {

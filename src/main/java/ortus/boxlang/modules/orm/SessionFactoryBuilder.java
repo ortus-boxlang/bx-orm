@@ -376,6 +376,15 @@ public class SessionFactoryBuilder {
 		return combined.append( rootClose ).append( '\n' ).toString();
 	}
 
+	/**
+	 * The position of an entity in the order its mapping files are processed: parents before their subclasses.
+	 *
+	 * @param entity    The entity record.
+	 * @param entityMap Every entity of the session factory, keyed by lower-cased entity name.
+	 *
+	 * @return The inheritance depth for a subclass, 0 for a root entity that has subclasses, and {@link Integer#MAX_VALUE} for an entity
+	 *         outside any hierarchy, which is processed last.
+	 */
 	private static int mappingRank( EntityRecord entity, Map<String, EntityRecord> entityMap ) {
 		var meta = entity.getEntityMeta();
 		if ( meta != null && meta.isSubclass() ) {
