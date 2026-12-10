@@ -3,8 +3,8 @@
 	"version": "@build.version@+@build.number@",
 	"location": "https://downloads.ortussolutions.com/ortussolutions/boxlang-modules/bx-orm/@build.version@/bx-orm-@build.version@.zip",
 	"author": "Ortus Solutions",
-	"homepage": "https://github.com/ortus-boxlang/bx-orm",
-	"documentation": "https://github.com/ortus-boxlang/bx-orm",
+	"homepage": "https://bxorm.boxlang.io",
+	"documentation": "https://bxorm.ortusbooks.com/",
 	"repository": {
 		"type": "git",
 		"URL": "https://github.com/ortus-boxlang/bx-orm"
