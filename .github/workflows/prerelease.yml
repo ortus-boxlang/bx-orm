@@ -101,8 +101,8 @@ jobs:
 
             - name: Build it!
               run: |
-                  ./gradlew downloadBoxLang
-                  ./gradlew build -x test --stacktrace --console=plain
+                  .github/scripts/gradlew-retry.sh downloadBoxLang
+                  .github/scripts/gradlew-retry.sh build -x test --stacktrace --console=plain
 
             - name: Upload Distributions to S3
               uses: jakejarvis/s3-sync-action@master
