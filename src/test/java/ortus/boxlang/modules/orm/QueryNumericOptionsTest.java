@@ -33,6 +33,9 @@ import tools.BaseORMTest;
 @DisplayName( "maxResults and offset accept BoxLang numbers and numeric strings" )
 public class QueryNumericOptionsTest extends BaseORMTest {
 
+	/**
+	 * {@code ormExecuteQuery()} accepts a computed number and a numeric string for {@code maxResults} and {@code offset}.
+	 */
 	@DisplayName( "ormExecuteQuery with computed and string options" )
 	@Test
 	public void testORMExecuteQuery() {
@@ -49,6 +52,9 @@ public class QueryNumericOptionsTest extends BaseORMTest {
 		assertThat( variables.get( Key.of( "offset" ) ) ).isEqualTo( all - 1 );
 	}
 
+	/**
+	 * A {@code dbtype="hql"} query accepts a computed number and numeric strings in {@code ormoptions}.
+	 */
 	@DisplayName( "cfquery dbtype=hql ormoptions with computed and string options" )
 	@Test
 	public void testCFQueryORMOptions() {
@@ -62,6 +68,9 @@ public class QueryNumericOptionsTest extends BaseORMTest {
 		assertThat( variables.getAsArray( Key.of( "text" ) ).size() ).isEqualTo( 1 );
 	}
 
+	/**
+	 * {@code entityLoad()} accepts a computed number and numeric strings for {@code maxResults} and {@code offset}.
+	 */
 	@DisplayName( "entityLoad with computed and string options" )
 	@Test
 	public void testEntityLoadOptions() {

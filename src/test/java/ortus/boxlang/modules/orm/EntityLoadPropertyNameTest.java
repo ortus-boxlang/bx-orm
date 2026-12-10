@@ -43,10 +43,18 @@ public class EntityLoadPropertyNameTest extends BaseORMTest {
 	                                   entitySave( entityNew( "GxUser", { UserName : "greg" } ) );
 	                                   """;
 
+	/**
+	 * Run a BoxLang script after {@link #SEED} inside a transaction that is rolled back, so no rows are left behind.
+	 *
+	 * @param body The script to run after seeding.
+	 */
 	private void run( String body ) {
 		instance.executeSource( "transaction {\n" + SEED + body + "\ntransactionRollback();\n}", context );
 	}
 
+	/**
+	 * A filter struct naming a PascalCase property of a tag-based entity ({@code BlogName}) finds the row.
+	 */
 	@DisplayName( "a filter on a PascalCase property of a tag entity" )
 	@Test
 	public void testTagEntityFilter() {
@@ -58,6 +66,9 @@ public class EntityLoadPropertyNameTest extends BaseORMTest {
 		assertThat( variables.getAsString( Key.of( "byId" ) ) ).isEqualTo( "Alpha" );
 	}
 
+	/**
+	 * A filter struct naming a PascalCase property of a script entity ({@code UserName}) finds the row.
+	 */
 	@DisplayName( "a filter on a PascalCase property of a script entity" )
 	@Test
 	public void testScriptEntityFilter() {
@@ -67,6 +78,9 @@ public class EntityLoadPropertyNameTest extends BaseORMTest {
 		assertThat( variables.get( result ) ).isEqualTo( 1 );
 	}
 
+	/**
+	 * A filter key written in another letter case ({@code blogname}) resolves to the declared property.
+	 */
 	@DisplayName( "a filter key in another letter case" )
 	@Test
 	public void testFilterKeyCase() {
@@ -76,6 +90,9 @@ public class EntityLoadPropertyNameTest extends BaseORMTest {
 		assertThat( variables.get( result ) ).isEqualTo( 1 );
 	}
 
+	/**
+	 * A sort order on a PascalCase property ({@code BlogName desc}) sorts by that property.
+	 */
 	@DisplayName( "a sort order on a PascalCase property" )
 	@Test
 	public void testSortOrder() {
@@ -86,6 +103,9 @@ public class EntityLoadPropertyNameTest extends BaseORMTest {
 		assertThat( variables.getAsString( result ) ).isEqualTo( "Beta,Alpha" );
 	}
 
+	/**
+	 * {@code entityLoadByExample()} with an example entity whose PascalCase property is set finds the row.
+	 */
 	@DisplayName( "entityLoadByExample with a PascalCase property" )
 	@Test
 	public void testLoadByExample() {
