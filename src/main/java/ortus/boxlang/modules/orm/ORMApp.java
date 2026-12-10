@@ -18,9 +18,12 @@
 package ortus.boxlang.modules.orm;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
@@ -1066,12 +1069,13 @@ public class ORMApp {
 				if ( index > 0 ) {
 					hql.append( " and" );
 				}
+				String attribute = attributeName( session, entityRecord.getEntityName(), propertyName );
 				if ( propertyValue != null ) {
 					String paramName = "p" + index;
-					hql.append( " e." ).append( propertyName ).append( " = :" ).append( paramName );
+					hql.append( " e." ).append( attribute ).append( " = :" ).append( paramName );
 					params.put( paramName, propertyValue );
 				} else {
-					hql.append( " e." ).append( propertyName ).append( " is null" );
+					hql.append( " e." ).append( attribute ).append( " is null" );
 				}
 				index++;
 			}
@@ -1102,7 +1106,8 @@ public class ORMApp {
 				// number or date is an error on some databases).
 				boolean	ignoreCase	= BooleanCaster.cast( options.getOrDefault( Key.of( "ignorecase" ), false ) )
 				    && isTextProperty( entityRecord, orderProp );
-				String	sortExpr	= ignoreCase ? "lower(e." + orderProp + ")" : "e." + orderProp;
+				String	attribute	= attributeName( session, entityRecord.getEntityName(), orderProp );
+				String	sortExpr	= ignoreCase ? "lower(e." + attribute + ")" : "e." + attribute;
 				orderClauses.add( sortExpr + ( order.getAsBoolean( ORMKeys.ascending ) ? " asc" : " desc" ) );
 			} );
 			if ( !orderClauses.isEmpty() ) {
@@ -1126,6 +1131,58 @@ public class ORMApp {
 		} );
 
 		return query;
+	}
+
+	/** Per entity name: each property name, as declared and lowercased, to the attribute name Hibernate registered. */
+	private final Map<String, Map<String, String>> attributeNames = new ConcurrentHashMap<>();
+
+	/**
+	 * The name Hibernate registered for an entity property, to write into HQL.
+	 * <p>
+	 * Entities are mapped to generated facade classes whose attributes Hibernate finds by JavaBean introspection, which
+	 * decapitalizes a leading capital: a property declared {@code BlogName} is the attribute {@code blogName}, while
+	 * {@code SName} stays {@code SName}. Hand-written HQL is corrected by {@link HQLCaseResolver}; HQL the module builds
+	 * from property names (entityLoad filters and sort orders, entityLoadByExample) uses this instead. An exact match
+	 * wins over a match ignoring case.
+	 * <p>
+	 * The names are read from the metamodel once per entity and kept for this application's life (the metamodel does not
+	 * change; an {@code ormReload()} starts a new application), so each call is at most two map lookups.
+	 *
+	 * @param session    The session (for the metamodel, the first time an entity is looked up).
+	 * @param entityName The entity name.
+	 * @param property   The property name as declared or written.
+	 *
+	 * @return The attribute name, or the property name when the entity has no such attribute.
+	 */
+	public String attributeName( Session session, String entityName, String property ) {
+		Map<String, String>	names		= attributeNames.computeIfAbsent( entityName, name -> readAttributeNames( session, name ) );
+		String				attribute	= names.get( property );
+		if ( attribute == null ) {
+			attribute = names.get( property.toLowerCase( Locale.ROOT ) );
+		}
+		return attribute == null ? property : attribute;
+	}
+
+	/**
+	 * Read an entity's attribute names from the metamodel, keyed by the name itself and by its lowercase form. An exact
+	 * name always maps to itself, even when another attribute's lowercase form is the same.
+	 *
+	 * @param session    The session (for the metamodel).
+	 * @param entityName The entity name.
+	 *
+	 * @return The attribute names by exact and lowercase name; unmodifiable.
+	 */
+	private static Map<String, String> readAttributeNames( Session session, String entityName ) {
+		Set<? extends jakarta.persistence.metamodel.Attribute<?, ?>>	attributes	= session.getSessionFactory().getMetamodel()
+		    .entity( entityName ).getAttributes();
+		Map<String, String>												names		= new HashMap<>();
+		for ( jakarta.persistence.metamodel.Attribute<?, ?> attribute : attributes ) {
+			names.putIfAbsent( attribute.getName().toLowerCase( Locale.ROOT ), attribute.getName() );
+		}
+		for ( jakarta.persistence.metamodel.Attribute<?, ?> attribute : attributes ) {
+			names.put( attribute.getName(), attribute.getName() );
+		}
+		return Collections.unmodifiableMap( names );
 	}
 
 	/**

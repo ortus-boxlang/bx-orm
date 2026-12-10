@@ -339,6 +339,8 @@ public class HQLQuery {
 
 Query options: `maxResults` / `offset` go through `HQLQuery.intOption` (`IntegerCaster`) in `HQLQuery.prepare()` and `ORMApp.applyFilterOptions()`, so BoxLang numbers (`9*1`) and numeric strings work.
 
+Filter-built HQL (`entityLoad` with a filter struct or sort order, `entityLoadByExample`) maps BoxLang property names to Hibernate attribute names with `ORMApp.attributeName` (exact match first, then ignoring case; the names are read from the metamodel once per entity and cached in `ORMApp`): the facade's attribute for `BlogName` is `blogName`.
+
 ## File Locations
 
 ```

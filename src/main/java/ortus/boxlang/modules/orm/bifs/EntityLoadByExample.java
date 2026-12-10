@@ -114,7 +114,11 @@ public class EntityLoadByExample extends BaseORMBIF {
 				continue;
 			}
 			String paramName = "p" + index++;
-			hql.append( index == 1 ? " where" : " and" ).append( " e." ).append( propertyName ).append( " = :" ).append( paramName );
+			hql.append( index == 1 ? " where" : " and" )
+			    .append( " e." )
+			    .append( ormApp.attributeName( session, entityRecord.getEntityName(), propertyName ) )
+			    .append( " = :" )
+			    .append( paramName );
 			params.put( paramName, value );
 		}
 
