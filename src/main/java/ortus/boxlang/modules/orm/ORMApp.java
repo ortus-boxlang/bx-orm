@@ -529,6 +529,8 @@ public class ORMApp {
 
 	/**
 	 * Get ALL discovered entities/entity meta info for this ORM application.
+	 *
+	 * @return Every discovered entity record, across all datasources.
 	 */
 	public List<EntityRecord> getEntityRecords() {
 		return this.entityMap.values().stream().flatMap( List::stream ).toList();
@@ -540,6 +542,10 @@ public class ORMApp {
 	 *
 	 * @param datasource The datasource for which to get entities. Will filter the result to entities with a `datasource="myDatasourceName"`
 	 *                   annotation.
+	 *
+	 * @return The entity records of the datasource.
+	 *
+	 * @throws BoxRuntimeException When no entities are known for the datasource.
 	 */
 	public List<EntityRecord> getEntityRecords( Key datasource ) {
 		if ( !this.entityMap.containsKey( datasource ) ) {
@@ -1269,6 +1275,8 @@ public class ORMApp {
 	 *
 	 * @param query   The query to execute.
 	 * @param options Struct of options, including maxResults, offset, etc.
+	 *
+	 * @return The rows the query returns.
 	 */
 	public List<?> executeFilterQuery( Query<?> query, IStruct options ) {
 		applyFilterOptions( query, options );
@@ -1299,6 +1307,11 @@ public class ORMApp {
 
 	/**
 	 * Get the java type for the primary key of an entity.
+	 *
+	 * @param session    A Hibernate session bound to the entity's datasource.
+	 * @param entityName The name of the entity.
+	 *
+	 * @return The Java class of the entity's identifier.
 	 */
 	public Class<?> getKeyJavaType( Session session, String entityName ) {
 		return getEntityPersister( session, entityName ).getIdentifierType().getReturnedClass();
@@ -1309,6 +1322,8 @@ public class ORMApp {
 	 *
 	 * @param session    A Hibernate session bound to the entity's datasource.
 	 * @param entityName The name of the entity.
+	 *
+	 * @return The entity's persister.
 	 */
 	public EntityPersister getEntityPersister( Session session, String entityName ) {
 		EntityRecord entityRecord = this.lookupEntity( entityName, true );
@@ -1433,6 +1448,8 @@ public class ORMApp {
 
 	/**
 	 * Get the entity map for this ORM application, where the key is the configured datasource name and the value is a list of EntityRecords.
+	 *
+	 * @return The entity records, keyed by datasource name.
 	 */
 	public Map<Key, List<EntityRecord>> getEntityMap() {
 		return this.entityMap;
@@ -1440,6 +1457,8 @@ public class ORMApp {
 
 	/**
 	 * Get the ORM configuration for this ORM application.
+	 *
+	 * @return The configuration.
 	 */
 	public ORMConfig getConfig() {
 		return this.config;
@@ -1494,6 +1513,10 @@ public class ORMApp {
 
 	/**
 	 * Get the default session factory for this ORM application.
+	 *
+	 * @return The default session factory.
+	 *
+	 * @throws BoxRuntimeException When no default session factory is set.
 	 */
 	public SessionFactory getDefaultSessionFactoryOrThrow() {
 		if ( this.defaultSessionFactory == null ) {
@@ -1506,8 +1529,13 @@ public class ORMApp {
 	 * Get the datasource for a given name, falling back to the default datasource if the name is null.
 	 *
 	 * Will throw a BoxRuntimeException if the datasource is not found.
-	 * 
-	 * @deprecated Use {@link ORMContext#getDatasource(IBoxContext, Key)} instead, which requires the context to look up the datasource and is more
+	 *
+	 * @param context        The BoxLang context used to look up the datasource.
+	 * @param datasourceName The datasource name, or null for the default datasource.
+	 *
+	 * @return The datasource.
+	 *
+	 * @deprecated Use {@link ORMContext#getDatasource(Key)} on the request's {@code ORMContext.getForContext( context )} instead, which is more
 	 *             consistent with how other methods in this class work. This method will be removed in a future release.
 	 */
 	@Deprecated( since = "1.6.3", forRemoval = true )
@@ -1517,6 +1545,8 @@ public class ORMApp {
 
 	/**
 	 * Get an unmodifiable view of the session factories for this ORM application, keyed by datasource name.
+	 *
+	 * @return The session factories.
 	 */
 	public Map<Key, SessionFactory> getSessionFactories() {
 		return java.util.Collections.unmodifiableMap( this.sessionFactories );
@@ -1524,6 +1554,8 @@ public class ORMApp {
 
 	/**
 	 * Get the list of datasources configured for this ORM application.
+	 *
+	 * @return The datasource names.
 	 */
 	public List<Key> getDatasources() {
 		return this.datasources;
