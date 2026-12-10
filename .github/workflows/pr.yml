@@ -39,4 +39,4 @@ jobs:
           java-version: 21
 
       - name: Verify Code Formatting
-        run: .github/scripts/gradlew-retry.sh spotlessCheck
+        run: ./gradlew spotlessCheck
