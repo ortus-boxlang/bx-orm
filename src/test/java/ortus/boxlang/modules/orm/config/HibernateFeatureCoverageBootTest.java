@@ -454,6 +454,30 @@ public class HibernateFeatureCoverageBootTest {
 		assertThat( variables.getAsBoolean( Key.of( "sameId" ) ) ).isTrue();
 	}
 
+	@DisplayName( "It supports the uuid7 id generator: a version 7 string key that round-trips through a primary-key load" )
+	@Test
+	public void testUuid7Generator() {
+		// @formatter:off
+		instance.executeSource( """
+			transaction {
+				u = entityNew( "Uuid7Gen", { label : "u7" } );
+				entitySave( u );
+				uid = u.getId();
+			}
+			ormFlush();
+			ormClearSession();
+
+			loaded   = entityLoadByPK( "Uuid7Gen", uid );
+			loadedId = isNull( loaded ) ? "" : loaded.getId();
+		""", context );
+		// @formatter:on
+
+		String uid = variables.get( Key.of( "uid" ) ).toString();
+		assertThat( uid ).hasLength( 36 );
+		assertThat( java.util.UUID.fromString( uid ).version() ).isEqualTo( 7 );
+		assertThat( variables.get( Key.of( "loadedId" ) ).toString() ).isEqualTo( uid );
+	}
+
 	@DisplayName( "It unwraps facades from queries run through the raw ormGetSession() (HQL list, unique, criteria)" )
 	@Test
 	public void testRawSessionQueryUnwrapping() {

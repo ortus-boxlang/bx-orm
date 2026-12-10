@@ -65,7 +65,8 @@ public abstract class AbstractPropertyMeta implements IPropertyMeta {
 	    "sequence",
 	    "sequence-identity",
 	    "uuid2",
-	    "uuid"
+	    "uuid",
+	    "uuid7"
 	);
 	private static final Set<String>	INTEGER_GENERATORS		= Set.of(
 	    "identity",

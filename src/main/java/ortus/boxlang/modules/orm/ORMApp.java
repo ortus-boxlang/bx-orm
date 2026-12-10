@@ -18,9 +18,12 @@
 package ortus.boxlang.modules.orm;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
@@ -526,6 +529,8 @@ public class ORMApp {
 
 	/**
 	 * Get ALL discovered entities/entity meta info for this ORM application.
+	 *
+	 * @return Every discovered entity record, across all datasources.
 	 */
 	public List<EntityRecord> getEntityRecords() {
 		return this.entityMap.values().stream().flatMap( List::stream ).toList();
@@ -537,6 +542,10 @@ public class ORMApp {
 	 *
 	 * @param datasource The datasource for which to get entities. Will filter the result to entities with a `datasource="myDatasourceName"`
 	 *                   annotation.
+	 *
+	 * @return The entity records of the datasource.
+	 *
+	 * @throws BoxRuntimeException When no entities are known for the datasource.
 	 */
 	public List<EntityRecord> getEntityRecords( Key datasource ) {
 		if ( !this.entityMap.containsKey( datasource ) ) {
@@ -1066,12 +1075,13 @@ public class ORMApp {
 				if ( index > 0 ) {
 					hql.append( " and" );
 				}
+				String attribute = attributeName( session, entityRecord.getEntityName(), propertyName );
 				if ( propertyValue != null ) {
 					String paramName = "p" + index;
-					hql.append( " e." ).append( propertyName ).append( " = :" ).append( paramName );
+					hql.append( " e." ).append( attribute ).append( " = :" ).append( paramName );
 					params.put( paramName, propertyValue );
 				} else {
-					hql.append( " e." ).append( propertyName ).append( " is null" );
+					hql.append( " e." ).append( attribute ).append( " is null" );
 				}
 				index++;
 			}
@@ -1102,7 +1112,8 @@ public class ORMApp {
 				// number or date is an error on some databases).
 				boolean	ignoreCase	= BooleanCaster.cast( options.getOrDefault( Key.of( "ignorecase" ), false ) )
 				    && isTextProperty( entityRecord, orderProp );
-				String	sortExpr	= ignoreCase ? "lower(e." + orderProp + ")" : "e." + orderProp;
+				String	attribute	= attributeName( session, entityRecord.getEntityName(), orderProp );
+				String	sortExpr	= ignoreCase ? "lower(e." + attribute + ")" : "e." + attribute;
 				orderClauses.add( sortExpr + ( order.getAsBoolean( ORMKeys.ascending ) ? " asc" : " desc" ) );
 			} );
 			if ( !orderClauses.isEmpty() ) {
@@ -1126,6 +1137,58 @@ public class ORMApp {
 		} );
 
 		return query;
+	}
+
+	/** Per entity name: each property name, as declared and lowercased, to the attribute name Hibernate registered. */
+	private final Map<String, Map<String, String>> attributeNames = new ConcurrentHashMap<>();
+
+	/**
+	 * The name Hibernate registered for an entity property, to write into HQL.
+	 * <p>
+	 * Entities are mapped to generated facade classes whose attributes Hibernate finds by JavaBean introspection, which
+	 * decapitalizes a leading capital: a property declared {@code BlogName} is the attribute {@code blogName}, while
+	 * {@code SName} stays {@code SName}. Hand-written HQL is corrected by {@link HQLCaseResolver}; HQL the module builds
+	 * from property names (entityLoad filters and sort orders, entityLoadByExample) uses this instead. An exact match
+	 * wins over a match ignoring case.
+	 * <p>
+	 * The names are read from the metamodel once per entity and kept for this application's life (the metamodel does not
+	 * change; an {@code ormReload()} starts a new application), so each call is at most two map lookups.
+	 *
+	 * @param session    The session (for the metamodel, the first time an entity is looked up).
+	 * @param entityName The entity name.
+	 * @param property   The property name as declared or written.
+	 *
+	 * @return The attribute name, or the property name when the entity has no such attribute.
+	 */
+	public String attributeName( Session session, String entityName, String property ) {
+		Map<String, String>	names		= attributeNames.computeIfAbsent( entityName, name -> readAttributeNames( session, name ) );
+		String				attribute	= names.get( property );
+		if ( attribute == null ) {
+			attribute = names.get( property.toLowerCase( Locale.ROOT ) );
+		}
+		return attribute == null ? property : attribute;
+	}
+
+	/**
+	 * Read an entity's attribute names from the metamodel, keyed by the name itself and by its lowercase form. An exact
+	 * name always maps to itself, even when another attribute's lowercase form is the same.
+	 *
+	 * @param session    The session (for the metamodel).
+	 * @param entityName The entity name.
+	 *
+	 * @return The attribute names by exact and lowercase name; unmodifiable.
+	 */
+	private static Map<String, String> readAttributeNames( Session session, String entityName ) {
+		Set<? extends jakarta.persistence.metamodel.Attribute<?, ?>>	attributes	= session.getSessionFactory().getMetamodel()
+		    .entity( entityName ).getAttributes();
+		Map<String, String>												names		= new HashMap<>();
+		for ( jakarta.persistence.metamodel.Attribute<?, ?> attribute : attributes ) {
+			names.putIfAbsent( attribute.getName().toLowerCase( Locale.ROOT ), attribute.getName() );
+		}
+		for ( jakarta.persistence.metamodel.Attribute<?, ?> attribute : attributes ) {
+			names.put( attribute.getName(), attribute.getName() );
+		}
+		return Collections.unmodifiableMap( names );
 	}
 
 	/**
@@ -1212,6 +1275,8 @@ public class ORMApp {
 	 *
 	 * @param query   The query to execute.
 	 * @param options Struct of options, including maxResults, offset, etc.
+	 *
+	 * @return The rows the query returns.
 	 */
 	public List<?> executeFilterQuery( Query<?> query, IStruct options ) {
 		applyFilterOptions( query, options );
@@ -1230,22 +1295,23 @@ public class ORMApp {
 		if ( BooleanCaster.cast( options.getOrDefault( ORMKeys.readOnly, false ) ) ) {
 			query.setReadOnly( true );
 		}
-		if ( options.containsKey( ORMKeys.maxResults ) ) {
-			Integer maxResults = options.getAsInteger( ORMKeys.maxResults );
-			if ( maxResults != null ) {
-				query.setMaxResults( maxResults );
-			}
+		Integer maxResults = HQLQuery.intOption( options, ORMKeys.maxResults );
+		if ( maxResults != null ) {
+			query.setMaxResults( maxResults );
 		}
-		if ( options.containsKey( Key.offset ) ) {
-			Integer offset = options.getAsInteger( Key.offset );
-			if ( offset != null && offset > 0 ) {
-				query.setFirstResult( offset );
-			}
+		Integer offset = HQLQuery.intOption( options, Key.offset );
+		if ( offset != null && offset > 0 ) {
+			query.setFirstResult( offset );
 		}
 	}
 
 	/**
 	 * Get the java type for the primary key of an entity.
+	 *
+	 * @param session    A Hibernate session bound to the entity's datasource.
+	 * @param entityName The name of the entity.
+	 *
+	 * @return The Java class of the entity's identifier.
 	 */
 	public Class<?> getKeyJavaType( Session session, String entityName ) {
 		return getEntityPersister( session, entityName ).getIdentifierType().getReturnedClass();
@@ -1256,6 +1322,8 @@ public class ORMApp {
 	 *
 	 * @param session    A Hibernate session bound to the entity's datasource.
 	 * @param entityName The name of the entity.
+	 *
+	 * @return The entity's persister.
 	 */
 	public EntityPersister getEntityPersister( Session session, String entityName ) {
 		EntityRecord entityRecord = this.lookupEntity( entityName, true );
@@ -1380,6 +1448,8 @@ public class ORMApp {
 
 	/**
 	 * Get the entity map for this ORM application, where the key is the configured datasource name and the value is a list of EntityRecords.
+	 *
+	 * @return The entity records, keyed by datasource name.
 	 */
 	public Map<Key, List<EntityRecord>> getEntityMap() {
 		return this.entityMap;
@@ -1387,6 +1457,8 @@ public class ORMApp {
 
 	/**
 	 * Get the ORM configuration for this ORM application.
+	 *
+	 * @return The configuration.
 	 */
 	public ORMConfig getConfig() {
 		return this.config;
@@ -1441,6 +1513,10 @@ public class ORMApp {
 
 	/**
 	 * Get the default session factory for this ORM application.
+	 *
+	 * @return The default session factory.
+	 *
+	 * @throws BoxRuntimeException When no default session factory is set.
 	 */
 	public SessionFactory getDefaultSessionFactoryOrThrow() {
 		if ( this.defaultSessionFactory == null ) {
@@ -1453,8 +1529,13 @@ public class ORMApp {
 	 * Get the datasource for a given name, falling back to the default datasource if the name is null.
 	 *
 	 * Will throw a BoxRuntimeException if the datasource is not found.
-	 * 
-	 * @deprecated Use {@link ORMContext#getDatasource(IBoxContext, Key)} instead, which requires the context to look up the datasource and is more
+	 *
+	 * @param context        The BoxLang context used to look up the datasource.
+	 * @param datasourceName The datasource name, or null for the default datasource.
+	 *
+	 * @return The datasource.
+	 *
+	 * @deprecated Use {@link ORMContext#getDatasource(Key)} on the request's {@code ORMContext.getForContext( context )} instead, which is more
 	 *             consistent with how other methods in this class work. This method will be removed in a future release.
 	 */
 	@Deprecated( since = "1.6.3", forRemoval = true )
@@ -1464,6 +1545,8 @@ public class ORMApp {
 
 	/**
 	 * Get an unmodifiable view of the session factories for this ORM application, keyed by datasource name.
+	 *
+	 * @return The session factories.
 	 */
 	public Map<Key, SessionFactory> getSessionFactories() {
 		return java.util.Collections.unmodifiableMap( this.sessionFactories );
@@ -1471,6 +1554,8 @@ public class ORMApp {
 
 	/**
 	 * Get the list of datasources configured for this ORM application.
+	 *
+	 * @return The datasource names.
 	 */
 	public List<Key> getDatasources() {
 		return this.datasources;

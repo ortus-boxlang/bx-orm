@@ -1,0 +1,8 @@
+/**
+ * Exercises the `uuid7` id generator (bx-orm's time-ordered UUID version 7) with a string key.
+ */
+class accessors="true" persistent="true" entityname="Uuid7Gen" table="feat_uuid7gen" {
+
+	property name="id" fieldtype="id" generator="uuid7" ormType="string" length="36";
+	property name="label" ormType="string" notnull="true";
+}

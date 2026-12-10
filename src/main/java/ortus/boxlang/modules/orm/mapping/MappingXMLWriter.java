@@ -31,6 +31,7 @@ import org.w3c.dom.Element;
 
 import ortus.boxlang.modules.orm.config.ORMConfig;
 import ortus.boxlang.modules.orm.config.ORMKeys;
+import ortus.boxlang.modules.orm.hibernate.id.UuidV7Generator;
 import ortus.boxlang.modules.orm.mapping.inspectors.AbstractEntityMeta;
 import ortus.boxlang.modules.orm.mapping.inspectors.IEntityMeta;
 import ortus.boxlang.modules.orm.mapping.inspectors.IPropertyMeta;
@@ -587,7 +588,8 @@ public class MappingXMLWriter {
 	 * entity
 	 * class while resolving a {@code <generated-value>}. The common legacy strategies are mapped explicitly: {@code uuid}/{@code uuid2}/{@code guid} to
 	 * the
-	 * string UUID generator (a {@code VARCHAR}-compatible hex string, so a primary-key load binds against the string id column), {@code increment} to its
+	 * string UUID generator (a {@code VARCHAR}-compatible hex string, so a primary-key load binds against the string id column), {@code uuid7} to
+	 * bx-orm's time-ordered {@link UuidV7Generator} (a 36-character string, for the same reason), {@code increment} to its
 	 * matching {@code <generated-value>}, {@code identity} to {@code IDENTITY}, and {@code native} to the database's own strategy (see
 	 * {@link #appendNativeGenerator}). Any other strategy (e.g. {@code sequence},
 	 * {@code foreign}, {@code select}, {@code sequence-identity}, or a custom generator class) is emitted best-effort as a {@code <generic-generator>}
@@ -619,6 +621,20 @@ public class MappingXMLWriter {
 				Element genericGenerator = createEl( "generic-generator" );
 				genericGenerator.setAttribute( "name", generatorName );
 				genericGenerator.setAttribute( "class", "uuid" );
+				idNode.appendChild( genericGenerator );
+			}
+			case UuidV7Generator.NAME -> {
+				// A time-ordered UUID version 7 string. Hibernate only offers version 7 through its @UuidGenerator annotation (the
+				// mapping.xml <uuid-generator> style has no version 7, and would make the id a java.util.UUID, see above), so point
+				// a generic-generator at bx-orm's own generator class, which lives in the module classloader next to Hibernate.
+				String	generatorName	= entity.getEntityName() + "_" + prop.getName() + "_generator";
+				Element	generatedValue	= createEl( "generated-value" );
+				generatedValue.setAttribute( "generator", generatorName );
+				idNode.appendChild( generatedValue );
+
+				Element genericGenerator = createEl( "generic-generator" );
+				genericGenerator.setAttribute( "name", generatorName );
+				genericGenerator.setAttribute( "class", UuidV7Generator.class.getName() );
 				idNode.appendChild( genericGenerator );
 			}
 			case "increment" -> {

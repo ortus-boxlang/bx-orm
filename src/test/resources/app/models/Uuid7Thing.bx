@@ -1,0 +1,7 @@
+/**
+ * Exercises generator="uuid7": a time-ordered UUID version 7 string key, assigned on insert.
+ */
+class accessors="true" persistent="true" table="uuid7_things" {
+	property name="id" fieldtype="id" generator="uuid7" length="36";
+	property name="name" ormType="string";
+}

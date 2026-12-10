@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 🚀 Added
+
+- `generator="uuid7"`: time-ordered UUID version 7 ids (RFC 9562), stored as a 36-character lowercase string (`019ad3c4-7b2e-7c41-9f3a-5e8d2b6a1c07`) and assigned on insert like `generator="uuid"`. The ids increase in creation order, even within the same millisecond, so they sort by age and keep primary-key indexes compact. Example: `property name="id" fieldtype="id" generator="uuid7";`
+
+### 🐛 Fixed
+
+- [BLMODULES-334](https://ortussolutions.atlassian.net/browse/BLMODULES-334) `entityLoad()` with a filter struct, its `sortOrder`, and `entityLoadByExample()` failed with `Could not resolve attribute` for properties named in PascalCase (`entityLoad( "Blog", { BlogName : "Gregory's Blog" } )`, `"BlogName desc"`). Property names are now matched to the entity's properties ignoring case, as in hand-written HQL.
+
+- [BLMODULES-337](https://ortussolutions.atlassian.net/browse/BLMODULES-337) The `maxResults` and `offset` options of `ormExecuteQuery()`, `entityLoad()` and `dbtype="hql"` queries (`ormoptions`) failed with a `ClassCastException` for any value that was not a Java integer: a computed BoxLang number (`9*1`) or a numeric string (`"10"`). They now accept any value that casts to an integer.
+
+- [BLMODULES-338](https://ortussolutions.atlassian.net/browse/BLMODULES-338) With no `dialect` set, an application on MariaDB through the MySQL driver (bx-mysql) failed to start: the driver reads a MySQL-only column while Hibernate detects the database (`Unknown column 'RESERVED'`). When the MySQL driver reports a MariaDB server, or the driver cannot list the database's reserved words, the ORM now reads the database name and version from the connection and tells Hibernate, which then picks the matching dialect (MariaDB). Other databases are still detected by Hibernate. Setting `dialect` skips the check.
+
 ## [2.0.0] - 2026-12-01
 
 ### ❌ Removed

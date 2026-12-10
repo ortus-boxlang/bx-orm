@@ -17,6 +17,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
@@ -373,6 +374,20 @@ public class MappingGeneratorTest {
 		Element		gg	= first( doc, "generic-generator" );
 		assertThat( gg ).isNotNull();
 		assertThat( gg.getAttribute( "class" ) ).isEqualTo( expectedClass );
+	}
+
+	@DisplayName( "It points uuid7 (any case) at bx-orm's UUID version 7 generator, with no generator params" )
+	@ParameterizedTest
+	@ValueSource( strings = { "uuid7", "UUID7", " Uuid7 " } )
+	public void testWriterUuid7Generator( String generator ) {
+		Document	doc	= writeXML( "class persistent { property name=\"the_id\" fieldtype=\"id\" generator=\"" + generator + "\"; }" );
+		Element		gg	= first( doc, "generic-generator" );
+		assertThat( gg ).isNotNull();
+		assertThat( gg.getAttribute( "class" ) ).isEqualTo( "ortus.boxlang.modules.orm.hibernate.id.UuidV7Generator" );
+		assertThat( gg.getElementsByTagName( "parameter" ).getLength() ).isEqualTo( 0 );
+		assertThat( first( doc, "generated-value" ).getAttribute( "generator" ) ).isEqualTo( gg.getAttribute( "name" ) );
+		// A string id, like the other UUID generators: no unsaved value other than null.
+		assertThat( childText( first( doc, "id" ), "unsaved-value" ) ).isEqualTo( "null" );
 	}
 
 	@DisplayName( "It emits IDENTITY for the identity generator" )
