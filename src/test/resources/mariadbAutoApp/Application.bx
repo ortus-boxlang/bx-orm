@@ -1,0 +1,28 @@
+/**
+ * BLMODULES-338: MariaDB through the MySQL driver (bx-mysql), with no dialect configured.
+ */
+class {
+	this.name = "BXORMMariaDBAutoDialectTest";
+
+	this.mappings[ "/root" ] = getDirectoryFromPath( getCurrentTemplatePath() );
+
+	this.datasources = {
+		"MariaDBAutoDB": {
+			"driver"  : "mysql",
+			"host"    : "#getSystemSetting( "MARIADB_HOST", "127.0.0.1" )#",
+			"port"    : "#getSystemSetting( "MARIADB_PORT", 3306 )#",
+			"database": "#getSystemSetting( "MARIADB_DB", "ormtest" )#",
+			"username": "#getSystemSetting( "MARIADB_USER", "root" )#",
+			"password": "#getSystemSetting( "MARIADB_PASSWORD", "root" )#",
+			"custom"  : "allowPublicKeyRetrieval=true&useSSL=false"
+		}
+	};
+	this.datasource = "MariaDBAutoDB";
+
+	this.ormSettings = {
+		"datasource" : "MariaDBAutoDB",
+		"entityPaths": [ "/root/models" ],
+		"dbcreate"   : "dropcreate"
+	};
+	this.ormEnabled = "true";
+}
