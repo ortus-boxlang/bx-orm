@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-10
+
 ### 🚀 Added
 
 - `generator="uuid7"`: time-ordered UUID version 7 ids (RFC 9562), stored as a 36-character lowercase string (`019ad3c4-7b2e-7c41-9f3a-5e8d2b6a1c07`) and assigned on insert like `generator="uuid"`. The ids increase in creation order, even within the same millisecond, so they sort by age and keep primary-key indexes compact. Example: `property name="id" fieldtype="id" generator="uuid7";`
@@ -662,7 +664,8 @@ No significant changes.
 
 - First iteration of this module
 
-[unreleased]: https://github.com/ortus-boxlang/bx-orm/compare/v2.0.0...HEAD
+[unreleased]: https://github.com/ortus-boxlang/bx-orm/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/ortus-boxlang/bx-orm/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/ortus-boxlang/bx-orm/compare/v1.7.3...v2.0.0
 [1.7.3]: https://github.com/ortus-boxlang/bx-orm/compare/v1.7.2...v1.7.3
 [1.7.2]: https://github.com/ortus-boxlang/bx-orm/compare/v1.7.1...v1.7.2
