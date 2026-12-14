@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-12-14
+
 ### 🐛 Fixed
 
 - `ormGetSessionFactory().getClassMetadata( entityName )` (also written `getClassMetaData()`) and `getAllClassMetadata()` failed with `Error getting method [getClassMetaData] for class [jdk.proxy...]`: Hibernate 6 removed them from the session factory. The session factory that `ormGetSessionFactory()` returns answers them again, with the entity's Hibernate 7 `EntityPersister`, which has the Hibernate 5 `ClassMetadata` methods (`getPropertyNames()`, `getPropertyTypes()`, `getPropertyType()`, `hasIdentifierProperty()`, `getIdentifierPropertyName()`, `getIdentifierType()`, `getEntityName()`). The entity name is the BoxLang name, and a name that is not an entity gives `null`, as in Hibernate 5. This restores cborm 5 `getEntityMetadata()` and mementifier on bx-orm 2. Property types are Hibernate 7 classes: collections are still `BagType` and many-to-one `ManyToOneType`, but a basic column is no longer a class such as `BinaryType`.
@@ -668,7 +670,8 @@ No significant changes.
 
 - First iteration of this module
 
-[unreleased]: https://github.com/ortus-boxlang/bx-orm/compare/v2.1.0...HEAD
+[unreleased]: https://github.com/ortus-boxlang/bx-orm/compare/v2.1.1...HEAD
+[2.1.1]: https://github.com/ortus-boxlang/bx-orm/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/ortus-boxlang/bx-orm/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/ortus-boxlang/bx-orm/compare/v1.7.3...v2.0.0
 [1.7.3]: https://github.com/ortus-boxlang/bx-orm/compare/v1.7.2...v1.7.3
