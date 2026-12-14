@@ -21,6 +21,7 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
@@ -31,6 +32,8 @@ import org.hibernate.Cache;
 import org.hibernate.Session;
 import org.hibernate.SessionFactory;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
+import org.hibernate.metamodel.spi.MappingMetamodelImplementor;
+import org.hibernate.persister.entity.EntityPersister;
 
 import ortus.boxlang.runtime.runnables.IClassRunnable;
 
@@ -146,6 +149,10 @@ public final class FacadeAwareHibernate {
 		for ( Class<?> c = type; c != null && c != Object.class; c = c.getSuperclass() ) {
 			collectInterfaces( c, interfaces );
 		}
+		// Hibernate 6 removed getClassMetadata(); a session factory proxy answers it, so it needs the interface that declares it.
+		if ( SessionFactory.class.isAssignableFrom( type ) ) {
+			interfaces.add( LegacyClassMetadata.class );
+		}
 		return interfaces.toArray( new Class<?>[ 0 ] );
 	}
 
@@ -186,6 +193,9 @@ public final class FacadeAwareHibernate {
 					}
 				}
 			}
+			if ( method.getDeclaringClass() == LegacyClassMetadata.class ) {
+				return classMetadata( translated );
+			}
 			Object result;
 			try {
 				result = method.invoke( target, translated );
@@ -193,6 +203,29 @@ public final class FacadeAwareHibernate {
 				throw hibernate5Compatible( e.getCause() );
 			}
 			return translateResult( result );
+		}
+
+		/**
+		 * Answer a {@link LegacyClassMetadata} call from the session factory's mapping metamodel.
+		 *
+		 * @param args The call arguments, with an entity name already rewritten to its Hibernate entity-name.
+		 *
+		 * @return The entity's persister, {@code null} for an unknown entity, or for {@code getAllClassMetadata()} the
+		 *         persisters keyed by BoxLang entity name.
+		 */
+		private Object classMetadata( Object[] args ) {
+			MappingMetamodelImplementor metamodel = ( ( SessionFactoryImplementor ) target ).getMappingMetamodel();
+			if ( args == null || args.length == 0 ) {
+				Map<String, Object> all = new LinkedHashMap<>();
+				metamodel.forEachEntityDescriptor(
+				    persister -> all.put( boxLangEntityName( persister.getEntityName() ), proxy( persister, resolver ) ) );
+				return all;
+			}
+			EntityPersister persister = args[ 0 ] instanceof Class<?> entityClass
+			    ? metamodel.findEntityDescriptor( entityClass )
+			    : args[ 0 ] == null ? null : metamodel.findEntityDescriptor( args[ 0 ].toString() );
+			// Wrapped, so getEntityName() and the other name-returning calls answer with the BoxLang entity name, as Hibernate 5 did
+			return persister == null ? null : proxy( persister, resolver );
 		}
 
 		/**

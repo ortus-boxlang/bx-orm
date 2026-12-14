@@ -188,6 +188,9 @@ Hibernate manages a generated POJO **facade** per entity, never the `IClassRunna
   `FacadeAwareHibernate` proxies that map BoxLang names to facade names on the way in and back on the way out
   (`String`, `String[]`, collections), so `getAllEntityNames()` and `getEntityName( entity )` report `Employee`
   as in Hibernate 5, and ColdBox's populator matches relationship classes against them.
+  The session factory proxy also implements `LegacyClassMetadata`: `getClassMetadata( name )` and
+  `getAllClassMetadata()` (removed in Hibernate 6, still called by cborm 5 and mementifier) return the entity's
+  `EntityPersister`, itself proxied so `getEntityName()` reports the BoxLang name, and `null` for a non-entity.
 
 - **Java annotations**: `FacadeAnnotations` turns BoxLang annotations into Hibernate annotations on the
   facade (entity `softDelete` / `softDeleteColumn` → class `@SoftDelete`; property `autoTimestamp` →
