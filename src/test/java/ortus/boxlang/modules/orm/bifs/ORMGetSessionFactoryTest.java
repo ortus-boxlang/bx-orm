@@ -63,6 +63,92 @@ public class ORMGetSessionFactoryTest extends BaseORMTest {
 		assertThat( variables.getAsString( Key.of( "discriminatorColumn" ) ) ).isEqualTo( "contentType" );
 	}
 
+	@DisplayName( "It keeps the Hibernate 5 getClassMetadata( entityName ) call on the session factory" )
+	@Test
+	public void testGetClassMetadata() {
+		// @formatter:off
+		// Hibernate 6+ removed SessionFactory.getClassMetadata(). cborm 5 and mementifier still call it, so the wrapped
+		// session factory answers it with the entity's persister, which has the ClassMetadata methods.
+		instance.executeSource( """
+			factory      = ormGetSessionFactory();
+			md           = factory.getClassMetadata( "cbAuthor" );
+			mdAnyCase    = factory.getClassMetaData( "cbAuthor" );
+			sessionMd    = ormGetSession().getSessionFactory().getClassMetadata( "cbAuthor" );
+			unknownMd    = factory.getClassMetadata( "doesNotExist" );
+			entityName   = md.getEntityName();
+			idName       = md.getIdentifierPropertyName();
+			hasId        = md.hasIdentifierProperty();
+			isComposite  = md.getIdentifierType().isComponentType();
+			propertyList = arrayToList( md.getPropertyNames() );
+			typeNames    = md.getPropertyTypes().map( ( t ) => t.getClass().getSimpleName() );
+			firstName    = md.getPropertyType( "firstName" );
+			allMd        = factory.getAllClassMetadata().containsKey( "cbAuthor" );
+		""", context );
+		// @formatter:on
+		assertThat( variables.get( Key.of( "md" ) ) ).isNotNull();
+		assertThat( variables.get( Key.of( "mdAnyCase" ) ) ).isNotNull();
+		assertThat( variables.get( Key.of( "sessionMd" ) ) ).isNotNull();
+		// As in Hibernate 5: no metadata for a name that is not an entity
+		assertThat( variables.get( Key.of( "unknownMd" ) ) ).isNull();
+		assertThat( variables.getAsString( Key.of( "entityName" ) ) ).isEqualTo( "cbAuthor" );
+		assertThat( variables.getAsString( Key.of( "idName" ) ) ).isEqualTo( "authorID" );
+		assertThat( variables.get( Key.of( "hasId" ) ) ).isEqualTo( true );
+		assertThat( variables.get( Key.of( "isComposite" ) ) ).isEqualTo( false );
+		assertThat( variables.getAsString( Key.of( "propertyList" ) ) ).contains( "firstName" );
+		// The collection properties mementifier excludes by type name keep their Hibernate 5 type names
+		assertThat( variables.getAsArray( Key.of( "typeNames" ) ).stream().map( String::valueOf ).toList() ).contains( "BagType" );
+		assertThat( variables.get( Key.of( "firstName" ) ) ).isNotNull();
+		// Keyed by BoxLang entity name
+		assertThat( variables.get( Key.of( "allMd" ) ) ).isEqualTo( true );
+	}
+
+	@DisplayName( "It gives mementifier's default includes from getClassMetadata()" )
+	@Test
+	public void testMementifierDefaultIncludes() {
+		// @formatter:off
+		// The same calls as mementifier's $buildOrmIncludes(), reached through cborm 5's getEntityMetadata()
+		instance.executeSource( """
+			entityMd = ormGetSessionFactory().getClassMetaData( "cbAuthor" );
+			types    = entityMd.getPropertyTypes();
+			typeMap  = arrayReduce(
+				entityMd.getPropertyNames(),
+				function( mdTypes, propertyName, index ){
+					arguments.mdTypes[ arguments.propertyName ] = types[ index ].getClass().getName();
+					return arguments.mdTypes;
+				},
+				{}
+			);
+			defaultIncludes = typeMap
+				.keyArray()
+				.filter( function( propertyName ){
+					switch ( listLast( typeMap[ arguments.propertyName ], "." ) ) {
+						case "BagType":
+						case "OneToManyType":
+						case "ManyToManyType":
+						case "ManyToOneType":
+						case "OneToOneType":
+						case "BinaryType": {
+							return false;
+						}
+						default: {
+							return true;
+						}
+					}
+				} );
+			if ( entityMd.hasIdentifierProperty() ) {
+				arrayAppend( defaultIncludes, entityMd.getIdentifierPropertyName() );
+			}
+			result = arrayToList( defaultIncludes );
+		""", context );
+		// @formatter:on
+		String result = variables.getAsString( Key.of( "result" ) );
+		assertThat( result ).contains( "firstName" );
+		assertThat( result ).contains( "authorID" );
+		// The to-many properties are left out
+		assertThat( result ).doesNotContain( "pages" );
+		assertThat( result ).doesNotContain( "entries" );
+	}
+
 	@DisplayName( "It throws if the named datasource does not exist" )
 	@Test
 	public void testBadDSN() {
