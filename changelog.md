@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 🐛 Fixed
+
+- `ormGetSessionFactory().getClassMetadata( entityName )` (also written `getClassMetaData()`) and `getAllClassMetadata()` failed with `Error getting method [getClassMetaData] for class [jdk.proxy...]`: Hibernate 6 removed them from the session factory. The session factory that `ormGetSessionFactory()` returns answers them again, with the entity's Hibernate 7 `EntityPersister`, which has the Hibernate 5 `ClassMetadata` methods (`getPropertyNames()`, `getPropertyTypes()`, `getPropertyType()`, `hasIdentifierProperty()`, `getIdentifierPropertyName()`, `getIdentifierType()`, `getEntityName()`). The entity name is the BoxLang name, and a name that is not an entity gives `null`, as in Hibernate 5. This restores cborm 5 `getEntityMetadata()` and mementifier on bx-orm 2. Property types are Hibernate 7 classes: collections are still `BagType` and many-to-one `ManyToOneType`, but a basic column is no longer a class such as `BinaryType`.
+
 ## [2.1.0] - 2026-12-10
 
 ### 🚀 Added
