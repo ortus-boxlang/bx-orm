@@ -429,4 +429,20 @@ public class CriteriaCollectionJoinTest extends CriteriaTestSupport {
 		assertThat( err.getAsString( ortus.boxlang.runtime.scopes.Key.of( "detail" ) ) ).contains( "singleRow=true" );
 	}
 
+	@DisplayName( "A deep chain of joins whose conditions use their parent compiles in linear time" )
+	@Test
+	@org.junit.jupiter.api.Timeout( 30 )
+	public void testDeepSortJoinChain() {
+		String hql = ( String ) run( """
+		                             c = entityCriteria( 'Vehicle' );
+		                             c.createAlias( associationName = 'manufacturer', alias = 'a1' );
+		                             for ( i = 2; i <= 30; i++ ) {
+		                                 c.createAlias( associationName = 'a#i - 1#.' & ( i % 2 == 0 ? 'vehicles' : 'manufacturer' ), alias = 'a#i#',
+		                                     withClause = c.restrictions.neProperty( 'a#i#.id', 'a#i - 1#.id' ), singleRow = true );
+		                             }
+		                             result = c.order( 'a30.id' ).getHQL();
+		                             """ );
+		assertThat( hql ).contains( " order by " );
+	}
+
 }

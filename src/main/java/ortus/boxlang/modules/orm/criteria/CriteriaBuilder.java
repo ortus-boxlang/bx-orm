@@ -2668,6 +2668,10 @@ public final class CriteriaBuilder implements IReferenceable {
 	 * @param singleRows Collects the {@code singleRow} collection joins to verify, with the path sorted through each.
 	 */
 	private void needSortJoin( Join join, String sortPath, java.util.Set<Join> needed, Map<Join, String> singleRows ) {
+		// A join is reached both as a parent and through conditions: walking it again doubles the work at each level.
+		if ( needed.contains( join ) ) {
+			return;
+		}
 		if ( join.plural && !join.singleRow ) {
 			throw new ORMException( ORMErrorType.ARGUMENT,
 			    "Cannot sort by [" + sortPath + "]: [" + joinPath( join ) + "] is a collection, so a "
