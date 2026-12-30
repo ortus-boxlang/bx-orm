@@ -218,4 +218,18 @@ public class PostgreSQLCollectionJoinTest {
 		IStruct err = error( "entityCriteria( 'Pg319Account' ).isIn( 'roles.id', [ 1, 2 ] ).order( 'roles.name' ).list();" );
 		assertThat( err.getAsString( Key.type ) ).isEqualTo( "orm.argument" );
 	}
+
+	@DisplayName( "A singleRow sort runs on PostgreSQL with a json column on the root" )
+	@Test
+	public void testSingleRowSort() {
+		String join = "c = entityCriteria( 'Pg319Account' ); c.createAlias( associationName = 'roles', alias = 'r', "
+		    + "withClause = c.restrictions.isEq( 'r.name', 'editor' ), singleRow = true ).order( 'r.name' ).order( 'name' ); ";
+		assertThat( ( ( Array ) run( join + "result = c.list().map( ( a ) => a.getName() );" ) ).toList() )
+		    .containsExactly( "Ann", "Bob", "Dee" ).inOrder();
+		assertThat(
+		    error( "entityCriteria( 'Pg319Account' ).createAlias( associationName = 'roles', alias = 'r', singleRow = true ).order( 'r.name' ).list();" )
+		        .getAsString( Key.of( "message" ) ) )
+		    .contains( "singleRow=true" );
+	}
+
 }

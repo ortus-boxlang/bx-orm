@@ -184,6 +184,8 @@ public final class CriteriaBuilder implements IReferenceable {
 		boolean				referenced;
 		/** Extra join conditions ({@code joinTo( ..., withClause )}), rendered as {@code on ...}; null for none. */
 		Group				with;
+		/** Whether the caller promises at most one row per root ({@code singleRow}), so a collection can be sorted by. */
+		boolean				singleRow;
 
 		/**
 		 * Create a join.
@@ -213,6 +215,7 @@ public final class CriteriaBuilder implements IReferenceable {
 			Join j = new Join( hql, parentHql, attribute, model, plural, kind );
 			j.fetch			= fetch;
 			j.referenced	= referenced;
+			j.singleRow		= singleRow;
 			j.with			= with == null ? null : with.copy();
 			return j;
 		}
@@ -259,8 +262,25 @@ public final class CriteriaBuilder implements IReferenceable {
 	 * @param values   The bound values, one per {@code ?n}.
 	 * @param columns  The column names of struct/query results (empty for entity results).
 	 * @param lockable Whether a {@code lock()} applies (row selects only, not counts or aggregates).
+	 * @param checks   Queries to run first, which must find nothing (see {@link SingleRowCheck}).
 	 */
-	record Compiled( String hql, List<Object> values, List<String> columns, boolean lockable ) {
+	record Compiled( String hql, List<Object> values, List<String> columns, boolean lockable, List<SingleRowCheck> checks ) {
+
+		Compiled( String hql, List<Object> values, List<String> columns, boolean lockable ) {
+			this( hql, values, columns, lockable, List.of() );
+		}
+	}
+
+	/**
+	 * The query that verifies a {@code singleRow} promise before a sort relies on it: it finds a root entity whose join
+	 * matches more than one row.
+	 *
+	 * @param sortPath   The sorted property path, for the error.
+	 * @param collection The collection path joined with {@code singleRow}, for the error.
+	 * @param hql        The HQL.
+	 * @param values     The bound values, one per {@code ?n}.
+	 */
+	record SingleRowCheck( String sortPath, String collection, String hql, List<Object> values ) {
 	}
 
 	/**
@@ -1764,7 +1784,7 @@ public final class CriteriaBuilder implements IReferenceable {
 	 * @return This builder.
 	 */
 	CriteriaBuilder joinTo( String association, String alias, JoinKind kind ) {
-		return joinTo( null, association, alias, kind, null );
+		return joinTo( null, association, alias, kind, null, false );
 	}
 
 	/**
@@ -1781,13 +1801,16 @@ public final class CriteriaBuilder implements IReferenceable {
 	 * @param kind        The join type.
 	 * @param withClause  A restriction ({@code c.restrictions.isTrue( "a.active" )}) or a closure that adds conditions
 	 *                    ({@code ( c ) => c.isTrue( "a.active" )}); null for none.
+	 * @param singleRow   True when the caller promises the join (with its conditions) matches at most one row per root,
+	 *                    which allows sorting by a collection's property. Verified before such a sort runs.
 	 *
 	 * @return This builder.
 	 */
-	CriteriaBuilder joinTo( IBoxContext context, String association, String alias, JoinKind kind, Object withClause ) {
+	CriteriaBuilder joinTo( IBoxContext context, String association, String alias, JoinKind kind, Object withClause, boolean singleRow ) {
 		Join join = joinPath( association, kind );
 		join.kind		= kind;
 		join.referenced	= true;
+		join.singleRow	|= singleRow;
 		if ( alias != null && !alias.isBlank() ) {
 			if ( !alias.matches( "[A-Za-z_][A-Za-z0-9_]*" ) ) {
 				throw new ORMException( ORMErrorType.ARGUMENT, "The alias [" + alias + "] is not a valid name.",
@@ -1969,6 +1992,7 @@ public final class CriteriaBuilder implements IReferenceable {
 		Join copy = new Join( j.hql, j.parentHql.equals( root.hql() ) ? c.root.hql() : j.parentHql, j.attribute, j.model, j.plural, j.kind );
 		copy.fetch		= j.fetch;
 		copy.referenced	= j.referenced;
+		copy.singleRow	= j.singleRow;
 		copy.with		= j.with == null ? null : ( Group ) retargetNode( j.with.copy(), c );
 		return copy;
 	}
@@ -2591,28 +2615,20 @@ public final class CriteriaBuilder implements IReferenceable {
 	 * @return The compiled query.
 	 */
 	private Compiled compileRootsById( List<String> selects, List<Order> ordering, boolean allowFetch, List<String> columns, boolean lockable ) {
-		RenderContext		ctx		= new RenderContext();
-		java.util.Set<Join>	needed	= new java.util.LinkedHashSet<>();
-		// Joins the select and the ordering read: to-one only, since a collection has no single value per root.
-		List<String>		used	= new ArrayList<>( selects );
+		RenderContext		ctx			= new RenderContext();
+		java.util.Set<Join>	needed		= new java.util.LinkedHashSet<>();
+		// Joins the select and the ordering read: to-one, or a collection joined with singleRow.
+		Map<Join, String>	singleRows	= new LinkedHashMap<>();
+		List<String>		used		= new ArrayList<>( selects );
 		ordering.forEach( o -> used.add( o.expr() ) );
 		for ( String expr : used ) {
 			java.util.regex.Matcher m = INNER_ALIAS.matcher( expr );
 			while ( m.find() ) {
 				Join join = joinByAlias( m.group() );
-				if ( join == null ) {
-					continue;
+				if ( join != null ) {
+					String path = joinPath( join ) + expr.substring( m.end() ).replaceFirst( "^(\\.[A-Za-z0-9_]+).*", "$1" );
+					needSortJoin( join, path, needed, singleRows );
 				}
-				for ( Join j = join; j != null; j = joinByAlias( j.parentHql ) ) {
-					if ( j.plural ) {
-						String path = joinPath( join ) + expr.substring( m.end() ).replaceFirst( "^(\\.[A-Za-z0-9_]+).*", "$1" );
-						throw new ORMException( ORMErrorType.ARGUMENT,
-						    "Cannot sort by [" + path + "]: [" + joinPath( j ) + "] is a collection, so a "
-						        + getEntityName() + " has many values for it, not one to sort by.",
-						    "Sort by a property of " + getEntityName() + " or of a single association, or use withProjections() to sort the matching rows." );
-					}
-				}
-				needOuterJoin( join, needed );
 			}
 		}
 		// Fetch joins load associations with the root; a join with conditions is never fetched (Hibernate refuses it).
@@ -2626,22 +2642,8 @@ public final class CriteriaBuilder implements IReferenceable {
 		hql.append( selects.stream().map( this::toOuter ).collect( Collectors.joining( ", " ) ) );
 		hql.append( " from " ).append( getEntityName() ).append( ' ' ).append( OUTER_ROOT );
 		for ( Join join : joins.values() ) {
-			if ( !needed.contains( join ) ) {
-				continue;
-			}
-			boolean	conditioned	= join.with != null && !join.with.isEmpty();
-			boolean	fetchIt		= allowFetch && join.fetch && !conditioned;
-			// Rows are already filtered by the subquery, so a join used only for sorting must not drop any: left join.
-			hql.append( ' ' ).append( fetchIt ? join.kind.hql : JoinKind.LEFT.hql );
-			if ( fetchIt ) {
-				hql.append( " fetch" );
-			}
-			hql.append( ' ' ).append( outerAlias( join.parentHql ) ).append( '.' ).append( join.attribute ).append( ' ' ).append( outerAlias( join.hql ) );
-			if ( conditioned ) {
-				// Keep the join's own condition, so a sort reads the same association row as the subquery did.
-				StringBuilder on = new StringBuilder();
-				join.with.render( on, ctx );
-				hql.append( " on " ).append( toOuter( on.toString() ) );
+			if ( needed.contains( join ) ) {
+				appendOuterJoin( hql, join, allowFetch, ctx );
 			}
 		}
 		hql.append( " where " ).append( OUTER_ROOT ).append( " in (select " ).append( root.hql() );
@@ -2652,7 +2654,116 @@ public final class CriteriaBuilder implements IReferenceable {
 			ordering.forEach( o -> clauses.add( toOuter( o.expr() ) + ( o.asc() ? " asc" : " desc" ) ) );
 			hql.append( " order by " ).append( String.join( ", ", clauses ) );
 		}
-		return new Compiled( hql.toString(), ctx.values, columns, lockable );
+		List<SingleRowCheck> checks = singleRows.entrySet().stream().map( e -> compileSingleRowCheck( e.getKey(), e.getValue() ) ).toList();
+		return new Compiled( hql.toString(), ctx.values, columns, lockable, checks );
+	}
+
+	/**
+	 * Add a join the ordering reads, and the joins it needs (its parents and those its conditions use), to the outer
+	 * query's joins. A collection is refused unless it was joined with {@code singleRow}.
+	 *
+	 * @param join       The join.
+	 * @param sortPath   The sorted property path, for errors.
+	 * @param needed     The outer joins collected so far.
+	 * @param singleRows Collects the {@code singleRow} collection joins to verify, with the path sorted through each.
+	 */
+	private void needSortJoin( Join join, String sortPath, java.util.Set<Join> needed, Map<Join, String> singleRows ) {
+		if ( join.plural && !join.singleRow ) {
+			throw new ORMException( ORMErrorType.ARGUMENT,
+			    "Cannot sort by [" + sortPath + "]: [" + joinPath( join ) + "] is a collection, so a "
+			        + getEntityName() + " has many values for it, not one to sort by.",
+			    "Sort by a property of " + getEntityName() + " or of a single association, or use withProjections() to sort the matching rows. "
+			        + "If the join matches at most one row per " + getEntityName() + ", pass singleRow=true to createAlias(). "
+			        + "Or query the collection's entity and sort there." );
+		}
+		Join parent = joinByAlias( join.parentHql );
+		if ( parent != null ) {
+			needSortJoin( parent, sortPath, needed, singleRows );
+		}
+		if ( join.with != null && !join.with.isEmpty() ) {
+			StringBuilder on = new StringBuilder();
+			join.with.render( on, new RenderContext() );
+			java.util.regex.Matcher m = INNER_ALIAS.matcher( on );
+			while ( m.find() ) {
+				Join other = joinByAlias( m.group() );
+				if ( other != null && other != join ) {
+					needSortJoin( other, sortPath, needed, singleRows );
+				}
+			}
+		}
+		needed.add( join );
+		if ( join.plural ) {
+			singleRows.putIfAbsent( join, sortPath );
+		}
+	}
+
+	/**
+	 * Append one join to the outer query of {@link #compileRootsById}.
+	 *
+	 * @param hql        The HQL being built.
+	 * @param join       The join.
+	 * @param allowFetch Whether fetch joins are rendered.
+	 * @param ctx        Collects bound values.
+	 */
+	private void appendOuterJoin( StringBuilder hql, Join join, boolean allowFetch, RenderContext ctx ) {
+		boolean	conditioned	= join.with != null && !join.with.isEmpty();
+		boolean	fetchIt		= allowFetch && join.fetch && !conditioned;
+		// Rows are already filtered by the subquery, so a join used only for sorting must not drop any: left join.
+		hql.append( ' ' ).append( fetchIt ? join.kind.hql : JoinKind.LEFT.hql );
+		if ( fetchIt ) {
+			hql.append( " fetch" );
+		}
+		hql.append( ' ' ).append( outerAlias( join.parentHql ) ).append( '.' ).append( join.attribute ).append( ' ' ).append( outerAlias( join.hql ) );
+		if ( conditioned ) {
+			// Keep the join's own condition, so a sort reads the same association row as the subquery did.
+			StringBuilder on = new StringBuilder();
+			join.with.render( on, ctx );
+			hql.append( " on " ).append( toOuter( on.toString() ) );
+		}
+	}
+
+	/**
+	 * Compile the query that finds a matching root entity for which a {@code singleRow} join matches several rows.
+	 *
+	 * @param join     The collection join.
+	 * @param sortPath The property path sorted through it.
+	 *
+	 * @return The check.
+	 */
+	private SingleRowCheck compileSingleRowCheck( Join join, String sortPath ) {
+		java.util.Set<Join> needed = new java.util.LinkedHashSet<>();
+		needSortJoin( join, sortPath, needed, new LinkedHashMap<>() );
+		RenderContext	ctx	= new RenderContext();
+		StringBuilder	hql	= new StringBuilder( "select count(*) from " ).append( getEntityName() ).append( ' ' ).append( OUTER_ROOT );
+		for ( Join each : joins.values() ) {
+			if ( needed.contains( each ) ) {
+				appendOuterJoin( hql, each, false, ctx );
+			}
+		}
+		hql.append( " where " ).append( OUTER_ROOT ).append( " in (select " ).append( root.hql() );
+		renderFrom( hql, ctx, false );
+		hql.append( ") group by " )
+		    .append( idProperties().stream().map( id -> OUTER_ROOT + "." + id ).collect( Collectors.joining( ", " ) ) )
+		    .append( " having count(*) > 1" );
+		return new SingleRowCheck( sortPath, joinPath( join ), hql.toString(), ctx.values );
+	}
+
+	/**
+	 * Fail when a {@code singleRow} join matches more than one row for a root entity the query matches.
+	 *
+	 * @param context The context.
+	 * @param checks  The checks of the compiled query.
+	 */
+	private void verifySingleRows( IBoxContext context, List<SingleRowCheck> checks ) {
+		for ( SingleRowCheck check : checks ) {
+			Compiled query = new Compiled( check.hql(), check.values(), List.of(), false );
+			if ( !run( context, query, null, 1 ).isEmpty() ) {
+				throw new ORMException( ORMErrorType.ARGUMENT,
+				    "Cannot sort by [" + check.sortPath() + "]: singleRow=true was set on [" + check.collection() + "], but a "
+				        + getEntityName() + " matched more than one row.",
+				    "Narrow the join's withClause so it matches one row, or query the collection's entity and sort there." );
+			}
+		}
 	}
 
 	/**
@@ -2961,6 +3072,7 @@ public final class CriteriaBuilder implements IReferenceable {
 	 * @return The rows as Hibernate returned them.
 	 */
 	private List<?> run( IBoxContext context, Compiled c, Integer first, Integer max ) {
+		verifySingleRows( context, c.checks() );
 		try {
 			HQLQuery query = HQLQuery.ofNumbered( context, c.hql(), c.values(), runOptions( first, max, c.lockable() ) );
 			return query.inLockScope( () -> query.prepare( true ).list() );
@@ -3057,6 +3169,7 @@ public final class CriteriaBuilder implements IReferenceable {
 		Compiled	c	= compile( Mode.LIST, null );
 		Object		result;
 		if ( shape == Shape.STREAM ) {
+			verifySingleRows( context, c.checks() );
 			try {
 				HQLQuery query = HQLQuery.ofNumbered( context, c.hql(), c.values(), runOptions( firstResult, maxResults, c.lockable() ) );
 				result = query.inLockScopeStreaming( () -> query.prepare( true ).getResultStream() ).map( CriteriaBuilder::toBox );
