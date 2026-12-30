@@ -9,10 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### 🚀 Added
-
-- `entityCriteria()`: `singleRow=true` on `createAlias()`, `joinTo()`, `innerJoin()`, `leftJoin()`, `rightJoin()` and `fullJoin()` allows sorting by a property of a joined collection when the join matches at most one row per root entity: `c.createAlias( associationName="contentVersions", alias="ac", withClause=c.restrictions.isTrue( "ac.isActive" ), singleRow=true ).list( sortOrder="ac.createdDate desc" )`. `withClause` is optional. Before such a sort, one extra query checks the promise, and a root entity with more than one joined row raises `orm.argument`. Without `singleRow` the sort is still refused, and the error now mentions it.
-
 ## [2.1.1] - 2026-12-14
 
 ### 🐛 Fixed
