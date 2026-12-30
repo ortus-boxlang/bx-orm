@@ -71,6 +71,10 @@ and never change the builder; `copy()` branches it.
   `Group`, pushed on `groups` while it runs) and `renderFrom` writes it as `join ... on <cond>`. It may use the new
   alias, but a path that creates another join is `orm.argument` (an `on` clause cannot see later joins). `copy()`
   copies and retargets `with`.
+- `singleRow` (on `createAlias`/`joinTo`/`innerJoin`/...): `Join.singleRow` lets `needSortJoin()` sort through a
+  collection. The outer query re-applies only the `on` clause, not `where` conditions. Each such join gets a
+  `SingleRowCheck` on `Compiled` (`group by` root ids `having count(*) > 1` over every matching root), run by `run()`
+  and the stream path before the query; a hit is `orm.argument`. `getHQL()`/`getSQL()` do not run it.
 - `resultTransformer( name )` maps cborm's Hibernate 5 constants (`c.DISTINCT_ROOT_ENTITY` etc. are strings from
   `dereference`): `DISTINCT_ROOT_ENTITY` sets `distinctRoots` (repeats dropped in `shapeRows` by identity, no SQL
   `distinct`), `ROOT_ENTITY` entities, `ALIAS_TO_ENTITY_MAP` structs, `PROJECTION` no-op.

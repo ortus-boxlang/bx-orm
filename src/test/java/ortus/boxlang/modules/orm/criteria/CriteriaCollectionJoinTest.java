@@ -364,4 +364,85 @@ public class CriteriaCollectionJoinTest extends CriteriaTestSupport {
 		                            """ );
 		assertThat( models ).containsExactly( "Accord", "Civic" ).inOrder();
 	}
+
+	/* ================================================================================ */
+	/* Sorting through a singleRow join */
+	/* ================================================================================ */
+
+	/** Each manufacturer's join matches one vehicle (Accord, Fusion) or none (General Motors). */
+	private static final String ONE_VEHICLE = "c = entityCriteria( 'Manufacturer' ); c.createAlias( associationName = 'vehicles', alias = 'v', "
+	    + "joinType = c.LEFT_JOIN, withClause = c.restrictions.isIn( 'v.model', [ 'Accord', 'Fusion' ] ), singleRow = true ); ";
+
+	@DisplayName( "singleRow allows sorting by the joined collection, keeping roots without a match" )
+	@Test
+	public void testSingleRowSort() {
+		List<Object> ascending = list( ONE_VEHICLE + "result = c.list( sortOrder = 'v.model asc' ).map( ( m ) => m.getName() );" );
+		assertThat( ascending ).hasSize( 3 );
+		assertThat( ascending ).containsAtLeast( "Honda Motor Co.", "Ford Motor Company" ).inOrder();
+		List<Object> descending = list( ONE_VEHICLE + "result = c.order( 'v.model desc' ).list().map( ( m ) => m.getName() );" );
+		assertThat( descending ).containsAtLeast( "Ford Motor Company", "Honda Motor Co." ).inOrder();
+	}
+
+	@DisplayName( "singleRow sorts page, count, stream and shape by root entity" )
+	@Test
+	public void testSingleRowPaging() {
+		String inner = "c = entityCriteria( 'Manufacturer' ); c.innerJoin( association = 'vehicles', alias = 'v', "
+		    + "withClause = c.restrictions.isIn( 'v.model', [ 'Accord', 'Fusion' ] ), singleRow = true ).order( 'v.model' ); ";
+		assertThat( list( inner + "result = c.maxResults( 1 ).firstResult( 1 ).list().map( ( m ) => m.getName() );" ) )
+		    .containsExactly( "Ford Motor Company" );
+		assertThat( number( inner + "result = c.count();" ) ).isEqualTo( 2 );
+		assertThat( number( inner + "result = c.paginate( 1, 1 ).pagination.totalRecords;" ) ).isEqualTo( 2 );
+		assertThat( number( inner + "result = c.asStream().list().count();" ) ).isEqualTo( 2 );
+		assertThat( list( inner + "result = c.asStruct( 'name' ).list().map( ( s ) => s.name );" ) )
+		    .containsExactly( "Honda Motor Co.", "Ford Motor Company" ).inOrder();
+	}
+
+	@DisplayName( "singleRow works without a withClause when each root has one row" )
+	@Test
+	public void testSingleRowWithoutWithClause() {
+		assertThat( list( """
+		                  result = entityCriteria( 'Manufacturer' )
+		                      .createAlias( associationName = 'vehicles', alias = 'v', singleRow = true )
+		                      .isEq( 'name', 'Ford Motor Company' )
+		                      .order( 'v.model' )
+		                      .list()
+		                      .map( ( m ) => m.getName() );
+		                  """ ) ).containsExactly( "Ford Motor Company" );
+	}
+
+	@DisplayName( "A singleRow join that matches several rows is an orm.argument error, even off the requested page" )
+	@Test
+	public void testSingleRowBroken() {
+		String broken = "c = entityCriteria( 'Manufacturer' ); c.createAlias( associationName = 'vehicles', alias = 'v', singleRow = true ).order( 'v.model' ); ";
+		for ( String terminal : List.of( "c.list()", "c.maxResults( 1 ).list()", "c.first()", "c.asStream().list()", "c.paginate( 1, 1 )" ) ) {
+			IStruct err = error( broken + terminal + ";" );
+			assertThat( type( err ) ).isEqualTo( "orm.argument" );
+			assertThat( message( err ) ).contains( "singleRow=true was set on [vehicles]" );
+		}
+	}
+
+	@DisplayName( "Without singleRow the refusal stays and its hint mentions the opt-in" )
+	@Test
+	public void testSingleRowHint() {
+		IStruct err = error( "entityCriteria( 'Manufacturer' ).createAlias( 'vehicles', 'v' ).order( 'v.model' ).list();" );
+		assertThat( message( err ) ).contains( "has many values for it" );
+		assertThat( err.getAsString( ortus.boxlang.runtime.scopes.Key.of( "detail" ) ) ).contains( "singleRow=true" );
+	}
+
+	@DisplayName( "A deep chain of joins whose conditions use their parent compiles in linear time" )
+	@Test
+	@org.junit.jupiter.api.Timeout( 30 )
+	public void testDeepSortJoinChain() {
+		String hql = ( String ) run( """
+		                             c = entityCriteria( 'Vehicle' );
+		                             c.createAlias( associationName = 'manufacturer', alias = 'a1' );
+		                             for ( i = 2; i <= 30; i++ ) {
+		                                 c.createAlias( associationName = 'a#i - 1#.' & ( i % 2 == 0 ? 'vehicles' : 'manufacturer' ), alias = 'a#i#',
+		                                     withClause = c.restrictions.neProperty( 'a#i#.id', 'a#i - 1#.id' ), singleRow = true );
+		                             }
+		                             result = c.order( 'a30.id' ).getHQL();
+		                             """ );
+		assertThat( hql ).contains( " order by " );
+	}
+
 }
