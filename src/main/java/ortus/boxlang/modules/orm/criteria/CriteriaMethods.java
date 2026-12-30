@@ -264,12 +264,16 @@ final class CriteriaMethods {
 		/* Joins */
 		/* ------------------------------------------------------------------------------------------------------- */
 		String A = "association|associationName";
-		def( "joinTo|createAlias", A + ",alias,joinType,withClause|with|on", false,
-		    ( c, x, a ) -> c.joinTo( x, str( a[ 0 ] ), str( a[ 1 ] ), JoinKind.parse( a[ 2 ], JoinKind.INNER ), a[ 3 ] ) );
-		def( "innerJoin", A + ",alias,withClause|with|on", false, ( c, x, a ) -> c.joinTo( x, str( a[ 0 ] ), str( a[ 1 ] ), JoinKind.INNER, a[ 2 ] ) );
-		def( "leftJoin", A + ",alias,withClause|with|on", false, ( c, x, a ) -> c.joinTo( x, str( a[ 0 ] ), str( a[ 1 ] ), JoinKind.LEFT, a[ 2 ] ) );
-		def( "rightJoin", A + ",alias,withClause|with|on", false, ( c, x, a ) -> c.joinTo( x, str( a[ 0 ] ), str( a[ 1 ] ), JoinKind.RIGHT, a[ 2 ] ) );
-		def( "fullJoin", A + ",alias,withClause|with|on", false, ( c, x, a ) -> c.joinTo( x, str( a[ 0 ] ), str( a[ 1 ] ), JoinKind.FULL, a[ 2 ] ) );
+		def( "joinTo|createAlias", A + ",alias,joinType,withClause|with|on,singleRow", false,
+		    ( c, x, a ) -> c.joinTo( x, str( a[ 0 ] ), str( a[ 1 ] ), JoinKind.parse( a[ 2 ], JoinKind.INNER ), a[ 3 ], bool( a[ 4 ], false ) ) );
+		def( "innerJoin", A + ",alias,withClause|with|on,singleRow", false,
+		    ( c, x, a ) -> c.joinTo( x, str( a[ 0 ] ), str( a[ 1 ] ), JoinKind.INNER, a[ 2 ], bool( a[ 3 ], false ) ) );
+		def( "leftJoin", A + ",alias,withClause|with|on,singleRow", false,
+		    ( c, x, a ) -> c.joinTo( x, str( a[ 0 ] ), str( a[ 1 ] ), JoinKind.LEFT, a[ 2 ], bool( a[ 3 ], false ) ) );
+		def( "rightJoin", A + ",alias,withClause|with|on,singleRow", false,
+		    ( c, x, a ) -> c.joinTo( x, str( a[ 0 ] ), str( a[ 1 ] ), JoinKind.RIGHT, a[ 2 ], bool( a[ 3 ], false ) ) );
+		def( "fullJoin", A + ",alias,withClause|with|on,singleRow", false,
+		    ( c, x, a ) -> c.joinTo( x, str( a[ 0 ] ), str( a[ 1 ] ), JoinKind.FULL, a[ 2 ], bool( a[ 3 ], false ) ) );
 		def( "fetch|joinFetch", A, false, ( c, x, a ) -> c.fetch( str( a[ 0 ] ) ) );
 		def( "createCriteria", A + ",joinType|callback,callback", false, ( c, x, a ) -> withCall( c, x, str( a[ 0 ] ), a[ 1 ], a[ 2 ] ) );
 		def( "end|endAssociation|resetCriteria", "", false, ( c, x, a ) -> c.end() );
