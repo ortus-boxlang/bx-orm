@@ -100,7 +100,7 @@ jobs:
           gradle shadowJar test --stacktrace --console=plain -PboxlangVersion="${{ matrix.boxlangVersion }}"
 
       - name: Publish Test Reports
-        uses: mikepenz/action-junit-report@v6.5.0
+        uses: mikepenz/action-junit-report@v6.7.1
         if: always()
         with:
           report_paths: |
