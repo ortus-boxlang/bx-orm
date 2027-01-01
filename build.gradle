@@ -71,7 +71,7 @@ dependencies {
 	testImplementation "com.google.truth:truth:1.+"
 	// SQLite JDBC driver, used to test ORM boot against a SQLite datasource
 	// https://mvnrepository.com/artifact/org.xerial/sqlite-jdbc
-	testImplementation "org.xerial:sqlite-jdbc:3.54.1.0"
+	testImplementation "org.xerial:sqlite-jdbc:3.55.0.0"
 	// Apache Derby (embedded), used for an in-memory ORM boot + CRUD smoke test
 	testImplementation "org.apache.derby:derby:10.16.1.1"
 	testImplementation "org.apache.derby:derbyshared:10.16.1.1"
