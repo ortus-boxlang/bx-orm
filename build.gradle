@@ -75,7 +75,7 @@ dependencies {
 	// Apache Derby (embedded), used for an in-memory ORM boot + CRUD smoke test
 	testImplementation "org.apache.derby:derby:10.16.1.1"
 	testImplementation "org.apache.derby:derbyshared:10.16.1.1"
-	testImplementation "org.apache.derby:derbytools:10.16.1.1"
+	testImplementation "org.apache.derby:derbytools:10.17.1.0"
 	// PostgreSQL JDBC driver, used for a CI-gated ORM boot + CRUD smoke test
 	testImplementation "org.postgresql:postgresql:42.7.14"
 	// MariaDB JDBC driver, used for a CI-gated ORM boot + CRUD smoke test
